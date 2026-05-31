@@ -1,3 +1,4 @@
+#![deny(unsafe_code)]
 //! # lau-tropical-geometry
 //!
 //! Research-grade tropical geometry over the min-plus and max-plus semirings.
