@@ -4,259 +4,237 @@ use crate::polytope::NewtonPolytope;
 use serde::{Deserialize, Serialize};
 
 /// A tropical edge in the 1-skeleton of a tropical curve.
+/// An edge of a plane tropical curve: a segment, a ray or a whole line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TropicalEdge {
-    /// Direction vector (primitive integer direction).
+    /// Primitive integer direction, pointing away from `vertices.0`.
     pub direction: (f64, f64),
-    /// Weight (multiplicity) of the edge.
+    /// Lattice length of the dual edge of the Newton subdivision.
     pub weight: u32,
-    /// Connected vertices: (from_index, to_index). `None` means unbounded ray.
-    pub vertices: (usize, Option<usize>),
+    /// A point on the edge (its first vertex if it has one).
+    pub point: (f64, f64),
+    /// End vertices. A ray has no second one; a line has neither.
+    pub vertices: (Option<usize>, Option<usize>),
 }
 
-/// A vertex of a tropical curve where ≥ 3 monomials meet.
+/// A vertex of a tropical curve.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TropicalVertex {
-    /// The point where the vertex lies.
     pub point: (f64, f64),
-    /// Number of incident edges.
+    /// Number of edges at the vertex.
     pub valence: usize,
-    /// Indices of incident edges.
     pub incident_edges: Vec<usize>,
 }
 
-/// A tropical curve (the n=2 case): the corner locus of a tropical polynomial in 2 variables.
+/// The corner locus of a max-plus polynomial in at most two variables.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TropicalCurve {
-    /// The underlying tropical polynomial.
     pub polynomial: TropicalPolynomial,
-    /// Computed edges of the curve.
     pub edges: Vec<TropicalEdge>,
-    /// Computed vertices of the curve.
     pub curve_vertices: Vec<TropicalVertex>,
 }
 
+/// Most terms in a polynomial whose curve is computed.
+pub const MAX_TERMS: usize = 200;
+/// Largest exponent in a polynomial whose curve is computed.
+pub const MAX_EXPONENT: u32 = 1_000_000;
+
 impl TropicalCurve {
-    /// Create a tropical curve from a polynomial in 2 variables.
-    pub fn new(poly: TropicalPolynomial) -> Self {
+    /// Compute the curve. Terms with coefficient negative infinity are absent.
+    ///
+    /// An error for no terms, more than two variables, NaN or positive
+    /// infinity, or more than [`MAX_TERMS`] / [`MAX_EXPONENT`]. Ties are
+    /// decided with a relative tolerance of 1e-9.
+    pub fn new(poly: TropicalPolynomial) -> Result<Self, String> {
+        let terms = terms(&poly)?;
         let mut curve = Self {
             polynomial: poly,
             edges: vec![],
             curve_vertices: vec![],
         };
-        curve.compute_skeleton();
-        curve
+        for i in 0..terms.len() {
+            for j in 0..terms.len() {
+                if terms[i].0 < terms[j].0 {
+                    curve.add_edge(&terms, i, j)?;
+                }
+            }
+        }
+        Ok(curve)
     }
 
-    /// Convenience: build from monomials.
-    pub fn from_monomials(monomials: Vec<TropicalMonomial>) -> Self {
+    pub fn from_monomials(monomials: Vec<TropicalMonomial>) -> Result<Self, String> {
         Self::new(TropicalPolynomial::new(monomials))
     }
 
-    /// Compute the 1-skeleton (edges and vertices) of the tropical curve.
-    fn compute_skeleton(&mut self) {
-        // Strategy: For each pair of monomials, find where they are equal.
-        // A tropical curve vertex occurs where ≥ 2 monomials are simultaneously maximal.
-        //
-        // For monomial i: f_i(x,y) = c_i + a_i*x + b_i*y
-        // For monomial j: f_j(x,y) = c_j + a_j*x + b_j*y
-        //
-        // They are equal when: c_i + a_i*x + b_i*y = c_j + a_j*x + b_j*y
-        // => (a_i - a_j)*x + (b_i - b_j)*y = c_j - c_i
-        //
-        // The tropical curve is the union of these lines restricted to where
-        // both monomials are actually maximal.
-
-        let n = self.polynomial.monomials.len();
-        if n < 2 {
-            return;
-        }
-
-        // For small cases, we find vertices by computing where ≥2 monomials meet
-        // and are maximal, then connect them along the boundary lines.
-
-        // Find candidate vertices: where ≥ 3 monomials are equal and maximal.
-        // For each triple of monomials, solve the 2x2 system.
-        let mut vertex_points: Vec<(f64, f64, Vec<usize>)> = Vec::new();
-
-        for i in 0..n {
-            for j in (i + 1)..n {
-                for k in (j + 1)..n {
-                    if let Some(pt) = self.triple_intersection(i, j, k) {
-                        // Verify all three are maximal at this point
-                        let val = self.polynomial.monomials[i].evaluate(&[pt.0, pt.1]);
-                        let poly_val = self.polynomial.evaluate(&[pt.0, pt.1]);
-                        if (val - poly_val).abs() < 1e-9 {
-                            vertex_points.push((pt.0, pt.1, vec![i, j, k]));
-                        }
-                    }
+    /// The edge where terms `i` and `j` tie and are largest, if `i` and `j`
+    /// are the outermost exponents of all the terms tied along it.
+    fn add_edge(&mut self, terms: &[Term], i: usize, j: usize) -> Result<(), String> {
+        let (ei, ci) = terms[i];
+        let (ej, cj) = terms[j];
+        let (da, db) = (ei.0 - ej.0, ei.1 - ej.1);
+        let g = gcd(da.unsigned_abs(), db.unsigned_abs());
+        let u = (-db / g as i64, da / g as i64);
+        let norm = (da * da + db * db) as f64;
+        let p0 = ((cj - ci) * da as f64 / norm, (cj - ci) * db as f64 / norm);
+        let value = |(e, c): Term| c + e.0 as f64 * p0.0 + e.1 as f64 * p0.1;
+        let top = value(terms[i]);
+        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+        for &(ek, ck) in terms {
+            let alpha = top - value((ek, ck));
+            let beta = (ei.0 - ek.0) * u.0 + (ei.1 - ek.1) * u.1;
+            let scale = 1.0 + top.abs() + ck.abs();
+            if !scale.is_finite() || !alpha.is_finite() {
+                return Err("coefficients too large".into());
+            }
+            if beta == 0 {
+                if alpha < -1e-9 * scale {
+                    return Ok(());
                 }
+                // Tied along the whole line: keep only the outermost pair.
+                if alpha <= 1e-9 * scale && (ek < ei || ek > ej) {
+                    return Ok(());
+                }
+            } else if beta > 0 {
+                lo = lo.max(-alpha / beta as f64);
+            } else {
+                hi = hi.min(-alpha / beta as f64);
             }
         }
-
-        // Deduplicate vertices
-        let mut deduped: Vec<(f64, f64, Vec<usize>)> = Vec::new();
-        for vp in &vertex_points {
-            let is_dup = deduped
-                .iter()
-                .any(|(x, y, _)| (x - vp.0).abs() < 1e-9 && (y - vp.1).abs() < 1e-9);
-            if !is_dup {
-                deduped.push(vp.clone());
-            }
+        let size = 1.0 + p0.0.abs() + p0.1.abs();
+        if hi - lo <= 1e-7 * size {
+            return Ok(());
         }
+        let at = |t: f64| (p0.0 + t * u.0 as f64, p0.1 + t * u.1 as f64);
+        let mut direction = (u.0 as f64, u.1 as f64);
+        let (mut start, mut end) = (lo, hi);
+        if !lo.is_finite() && hi.is_finite() {
+            (start, end) = (hi, lo);
+            direction = (-direction.0, -direction.1);
+        }
+        let index = self.edges.len();
+        let first = start.is_finite().then(|| self.vertex(at(start), index));
+        let second = end.is_finite().then(|| self.vertex(at(end), index));
+        self.edges.push(TropicalEdge {
+            direction,
+            weight: g as u32,
+            point: if start.is_finite() { at(start) } else { p0 },
+            vertices: (first, second),
+        });
+        Ok(())
+    }
 
-        // Create TropicalVertex for each
-        for (x, y, _mons) in deduped.iter() {
-            // Count incident edges by looking at how many monomial pairs are active
-            let active = self.polynomial.active_monomials(&[*x, *y]);
+    fn vertex(&mut self, p: (f64, f64), edge: usize) -> usize {
+        let tol = 1e-7 * (1.0 + p.0.abs() + p.1.abs());
+        let found = self
+            .curve_vertices
+            .iter()
+            .position(|v| (v.point.0 - p.0).abs() <= tol && (v.point.1 - p.1).abs() <= tol);
+        let index = found.unwrap_or_else(|| {
             self.curve_vertices.push(TropicalVertex {
-                point: (*x, *y),
-                valence: active.len(),
+                point: p,
+                valence: 0,
                 incident_edges: vec![],
             });
-            // Will fill incident_edges after edge computation
-        }
-
-        // For each pair of active monomials at a vertex, create an edge in the
-        // direction perpendicular to the line connecting their exponent vectors.
-        // The edge direction is (b_j - b_i, -(a_j - a_i)) normalized.
-        let mut edge_list: Vec<TropicalEdge> = Vec::new();
-
-        for (vi, (_x, _y, _mons)) in deduped.iter().enumerate() {
-            let active = self.polynomial.active_monomials(&[*_x, *_y]);
-            for ai in 0..active.len() {
-                for aj in (ai + 1)..active.len() {
-                    let i = active[ai];
-                    let j = active[aj];
-                    let mi = &self.polynomial.monomials[i];
-                    let mj = &self.polynomial.monomials[j];
-
-                    let da = mj.exponents[0] as f64 - mi.exponents[0] as f64;
-                    let db = mj.exponents[1] as f64 - mi.exponents[1] as f64;
-
-                    // Direction along which mi == mj
-                    // Perpendicular to (da, db) => direction is (db, -da) or (-db, da)
-                    let len = (da * da + db * db).sqrt().max(1e-12);
-                    let dir = (db / len, -da / len);
-
-                    // Weight = gcd of exponent differences
-                    let weight = gcd(da.abs() as u32, db.abs() as u32).max(1);
-
-                    let edge_idx = edge_list.len();
-                    edge_list.push(TropicalEdge {
-                        direction: dir,
-                        weight,
-                        vertices: (vi, None), // will be updated
-                    });
-
-                    self.curve_vertices[vi].incident_edges.push(edge_idx);
-                }
-            }
-        }
-
-        // Now try to connect vertices that share an edge (same pair of monomials)
-        for _ei in 0..edge_list.len() {
-            // Find if there's another vertex on this edge's line
-            // For now, edges remain unbounded unless we find a second vertex
-            // This is a simplification; a full implementation would trace the skeleton
-        }
-
-        self.edges = edge_list;
+            self.curve_vertices.len() - 1
+        });
+        let v = &mut self.curve_vertices[index];
+        v.incident_edges.push(edge);
+        v.valence += 1;
+        index
     }
 
-    /// Solve where three monomials are simultaneously equal.
-    /// Returns the intersection point if it exists.
-    fn triple_intersection(&self, i: usize, j: usize, k: usize) -> Option<(f64, f64)> {
-        let mi = &self.polynomial.monomials[i];
-        let mj = &self.polynomial.monomials[j];
-        let mk = &self.polynomial.monomials[k];
-
-        // mi(x,y) = mj(x,y) and mi(x,y) = mk(x,y)
-        // (ai - aj)*x + (bi - bj)*y = cj - ci
-        // (ai - ak)*x + (bi - bk)*y = ck - ci
-        let a11 = mi.exponents[0] as f64 - mj.exponents[0] as f64;
-        let a12 = mi.exponents[1] as f64 - mj.exponents[1] as f64;
-        let b1 = mj.coeff - mi.coeff;
-
-        let a21 = mi.exponents[0] as f64 - mk.exponents[0] as f64;
-        let a22 = mi.exponents[1] as f64 - mk.exponents[1] as f64;
-        let b2 = mk.coeff - mi.coeff;
-
-        let det = a11 * a22 - a12 * a21;
-        if det.abs() < 1e-12 {
-            return None;
-        }
-
-        let x = (b1 * a22 - b2 * a12) / det;
-        let y = (a11 * b2 - a21 * b1) / det;
-        Some((x, y))
+    /// Interior lattice points of the Newton polygon: the genus of a smooth
+    /// curve, and an upper bound otherwise. `None` if it cannot be counted.
+    pub fn genus(&self) -> Option<usize> {
+        let (interior, _) = self.newton_polygon().ok()?.pick_formula()?;
+        usize::try_from(interior).ok()
     }
 
-    /// The genus of the tropical curve (Baker's formula):
-    /// number of interior lattice points of the Newton polygon.
-    pub fn genus(&self) -> usize {
-        let np = self.polynomial.newton_polytope();
-        let (interior, _boundary) = np.pick_formula();
-        interior as usize
-    }
-
-    /// Is the curve smooth? Every vertex should be 3-valent with primitive edge directions.
+    /// Tropically smooth: every edge has weight 1, and every vertex has three
+    /// edges, two of which span the integer lattice.
     pub fn is_smooth(&self) -> bool {
-        self.curve_vertices.iter().all(|v| {
-            if v.valence != 3 {
-                return false;
-            }
-            // Check that all edge directions are primitive
-            for &ei in &v.incident_edges {
-                if ei < self.edges.len() && self.edges[ei].weight != 1 {
-                    return false;
+        !self.edges.is_empty()
+            && self.edges.iter().all(|e| e.weight == 1)
+            && self.curve_vertices.iter().all(|v| {
+                let at: Vec<&TropicalEdge> = v
+                    .incident_edges
+                    .iter()
+                    .filter_map(|&e| self.edges.get(e))
+                    .collect();
+                at.len() == 3 && {
+                    let (a, b) = (at[0].direction, at[1].direction);
+                    (a.0 * b.1 - a.1 * b.0).abs() == 1.0
                 }
-            }
-            true
-        })
+            })
     }
 
-    /// Check the balancing condition at a specific vertex.
-    ///
-    /// Σ outward primitive vectors weighted by edge weight = 0.
+    /// Is the weighted sum of outgoing directions zero at this vertex?
     pub fn balancing(&self, vertex: &TropicalVertex) -> bool {
-        if vertex.incident_edges.is_empty() {
-            return true;
+        let Some(here) = self.curve_vertices.iter().position(|v| v == vertex) else {
+            return false;
+        };
+        let (mut x, mut y) = (0.0, 0.0);
+        for &e in &vertex.incident_edges {
+            let Some(edge) = self.edges.get(e) else {
+                return false;
+            };
+            let sign = if edge.vertices.0 == Some(here) {
+                1.0
+            } else {
+                -1.0
+            };
+            x += sign * edge.weight as f64 * edge.direction.0;
+            y += sign * edge.weight as f64 * edge.direction.1;
         }
-
-        let mut sum_x = 0.0;
-        let mut sum_y = 0.0;
-
-        for &ei in &vertex.incident_edges {
-            if ei < self.edges.len() {
-                let edge = &self.edges[ei];
-                let w = edge.weight as f64;
-                sum_x += edge.direction.0 * w;
-                sum_y += edge.direction.1 * w;
-            }
-        }
-
-        sum_x.abs() < 1e-9 && sum_y.abs() < 1e-9
+        !vertex.incident_edges.is_empty() && x == 0.0 && y == 0.0
     }
 
-    /// Is the entire curve balanced (balancing condition at every vertex)?
+    /// Balanced at every vertex. `false` if there is no curve.
     pub fn is_balanced(&self) -> bool {
-        self.curve_vertices.iter().all(|v| self.balancing(v))
+        !self.edges.is_empty() && self.curve_vertices.iter().all(|v| self.balancing(v))
     }
 
-    /// The Newton polygon of the underlying polynomial.
-    pub fn newton_polygon(&self) -> NewtonPolytope {
+    pub fn newton_polygon(&self) -> Result<NewtonPolytope, String> {
         self.polynomial.newton_polytope()
     }
 }
 
-fn gcd(a: u32, b: u32) -> u32 {
-    let mut a = a;
-    let mut b = b;
+type Term = ((i64, i64), f64);
+
+/// The finite terms, one per exponent with the largest coefficient.
+fn terms(poly: &TropicalPolynomial) -> Result<Vec<Term>, String> {
+    if poly.monomials.len() > MAX_TERMS {
+        return Err("too many terms".into());
+    }
+    let mut best = std::collections::BTreeMap::new();
+    for m in &poly.monomials {
+        if m.exponents.len() > 2 {
+            return Err("curves need at most two variables".into());
+        }
+        if m.exponents.iter().any(|&e| e > MAX_EXPONENT) {
+            return Err("exponent too large".into());
+        }
+        if m.coeff.is_nan() || m.coeff == f64::INFINITY {
+            return Err("coefficients must be finite or negative infinity".into());
+        }
+        if m.coeff == f64::NEG_INFINITY {
+            continue;
+        }
+        let exponent = |k: usize| m.exponents.get(k).map_or(0, |&e| i64::from(e));
+        let c = best
+            .entry((exponent(0), exponent(1)))
+            .or_insert(f64::NEG_INFINITY);
+        *c = c.max(m.coeff);
+    }
+    if best.is_empty() {
+        return Err("no terms".into());
+    }
+    Ok(best.into_iter().collect())
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
-        let t = b;
-        b = a % b;
-        a = t;
+        (a, b) = (b, a % b);
     }
     a
 }
@@ -272,6 +250,7 @@ mod tests {
             TropicalMonomial::new(0.0, vec![0, 1]),
             TropicalMonomial::constant(0.0),
         ])
+        .unwrap()
     }
 
     #[test]
@@ -302,7 +281,7 @@ mod tests {
         // max(x, y, 0) has Newton polygon = triangle {(1,0), (0,1), (0,0)}
         // Interior lattice points = 0, genus = 0
         let curve = make_max_xyz();
-        assert_eq!(curve.genus(), 0);
+        assert_eq!(curve.genus().unwrap(), 0);
     }
 
     #[test]
@@ -313,8 +292,9 @@ mod tests {
             TropicalMonomial::new(0.0, vec![3, 0]),
             TropicalMonomial::new(0.0, vec![0, 3]),
             TropicalMonomial::constant(0.0),
-        ]);
-        assert_eq!(curve.genus(), 1);
+        ])
+        .unwrap();
+        assert_eq!(curve.genus().unwrap(), 1);
     }
 
     #[test]
@@ -333,7 +313,7 @@ mod tests {
     #[test]
     fn test_newton_polygon() {
         let curve = make_max_xyz();
-        let np = curve.newton_polygon();
+        let np = curve.newton_polygon().unwrap();
         assert_eq!(np.vertices.len(), 3); // (0,0), (1,0), (0,1)
     }
 
@@ -344,7 +324,8 @@ mod tests {
             TropicalMonomial::new(0.0, vec![2, 0]),
             TropicalMonomial::new(0.0, vec![0, 2]),
             TropicalMonomial::constant(0.0),
-        ]);
+        ])
+        .unwrap();
         // Should have a vertex at origin
         let has_origin = curve
             .curve_vertices
@@ -353,7 +334,7 @@ mod tests {
         assert!(has_origin);
         // Newton polygon: {(2,0), (0,2), (0,0)}, boundary x+y=2
         // (1,1) is on the boundary (1+1=2), so interior = 0, genus = 0
-        assert_eq!(curve.genus(), 0);
+        assert_eq!(curve.genus().unwrap(), 0);
     }
 
     #[test]
@@ -364,9 +345,10 @@ mod tests {
             TropicalMonomial::new(0.0, vec![0, 1]),
             TropicalMonomial::new(0.0, vec![1, 1]),
             TropicalMonomial::constant(0.0),
-        ]);
+        ])
+        .unwrap();
         // Should have multiple vertices
-        assert!(curve.curve_vertices.len() >= 1);
+        assert!(!curve.curve_vertices.is_empty());
     }
 
     #[test]
@@ -374,7 +356,8 @@ mod tests {
         let edge = TropicalEdge {
             direction: (1.0, 0.0),
             weight: 1,
-            vertices: (0, None),
+            vertices: (Some(0), None),
+            point: (0.0, 0.0),
         };
         assert_eq!(edge.direction, (1.0, 0.0));
     }

@@ -1,5 +1,6 @@
 use crate::monomial::TropicalMonomial;
 use crate::polytope::NewtonPolytope;
+use crate::semiring::TropicalSemiring;
 use serde::{Deserialize, Serialize};
 
 /// A tropical polynomial: the max of several tropical monomials.
@@ -56,7 +57,7 @@ impl TropicalPolynomial {
         self.monomials
             .iter()
             .map(|m| m.evaluate(point))
-            .fold(f64::NEG_INFINITY, |a, b| a.max(b))
+            .fold(f64::NEG_INFINITY, TropicalSemiring::add)
     }
 
     /// Indices of monomials achieving the maximum value at `point`.
@@ -65,7 +66,7 @@ impl TropicalPolynomial {
         let max_val = vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         vals.iter()
             .enumerate()
-            .filter(|(_, v)| (**v - max_val).abs() < 1e-10)
+            .filter(|(_, v)| **v == max_val || (**v - max_val).abs() < 1e-10)
             .map(|(i, _)| i)
             .collect()
     }
@@ -81,19 +82,19 @@ impl TropicalPolynomial {
     }
 
     /// Compute the Newton polytope (convex hull of exponent vectors).
-    pub fn newton_polytope(&self) -> NewtonPolytope {
+    pub fn newton_polytope(&self) -> Result<NewtonPolytope, String> {
         let points: Vec<Vec<u32>> = self.monomials.iter().map(|m| m.exponents.clone()).collect();
         NewtonPolytope::from_points(&points)
     }
 
     /// Remove duplicate monomials (same exponent vector, keep the one with larger coeff).
     pub fn simplify(&mut self) {
-        use std::collections::HashMap;
-        let mut best: HashMap<Vec<u32>, f64> = HashMap::new();
+        use std::collections::BTreeMap;
+        let mut best: BTreeMap<Vec<u32>, f64> = BTreeMap::new();
         for m in &self.monomials {
             best.entry(m.exponents.clone())
                 .and_modify(|c| {
-                    if m.coeff > *c {
+                    if m.coeff > *c || m.coeff.is_nan() {
                         *c = m.coeff;
                     }
                 })
@@ -190,7 +191,7 @@ mod tests {
             TropicalMonomial::new(0.0, vec![1, 1]),
             TropicalMonomial::constant(0.0),
         ]);
-        let np = p.newton_polytope();
+        let np = p.newton_polytope().unwrap();
         assert!(np.vertices.len() >= 3);
     }
 

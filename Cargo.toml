@@ -1,10 +1,11 @@
 [package]
 name = "lau-tropical-geometry"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Research-grade tropical geometry: semirings, polynomials, curves, Newton polytopes, intersections"
+description = "Max-plus polynomials, plane tropical curves and Newton polygons"
 license = "MIT"
 repository = "https://github.com/SuperInstance/lau-tropical-geometry"
+exclude = ["AGENT.md", "CLAUDE.md", "memory/", "target/"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

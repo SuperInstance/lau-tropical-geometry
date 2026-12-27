@@ -28,6 +28,9 @@ impl TropicalSemiring<f64> {
     /// Tropical addition: `max(a, b)`.
     #[inline]
     pub fn add(a: f64, b: f64) -> f64 {
+        if a.is_nan() || b.is_nan() {
+            return f64::NAN;
+        }
         a.max(b)
     }
 
@@ -40,6 +43,9 @@ impl TropicalSemiring<f64> {
     /// Tropical exponentiation: `n · a`.
     #[inline]
     pub fn pow(a: f64, n: u32) -> f64 {
+        if n == 0 && !a.is_nan() {
+            return Self::one();
+        }
         (n as f64) * a
     }
 
@@ -55,7 +61,7 @@ impl TropicalSemiring<f64> {
     pub fn verify_distributivity(a: f64, b: f64, c: f64) -> bool {
         let lhs = Self::add(Self::mul(a, b), Self::mul(a, c));
         let rhs = Self::mul(a, Self::add(b, c));
-        (lhs - rhs).abs() < 1e-10
+        lhs == rhs || (lhs - rhs).abs() < 1e-10
     }
 
     /// Verify associativity of tropical addition: `max(max(a,b),c) == max(a,max(b,c))`.
@@ -78,8 +84,10 @@ impl TropicalSemiring<f64> {
     pub fn verify_absorption(a: f64, b: f64) -> bool {
         let lhs = Self::add(a, Self::mul(a, b));
         // lhs = max(a, a+b), which equals a iff b ≤ 0
-        if b <= 0.0 {
-            (lhs - a).abs() < 1e-10
+        if a.is_nan() || b.is_nan() {
+            false
+        } else if b <= 0.0 {
+            lhs == a || (lhs - a).abs() < 1e-10
         } else {
             // not guaranteed
             true

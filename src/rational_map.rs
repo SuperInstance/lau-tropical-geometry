@@ -24,7 +24,7 @@ impl TropicalRationalMap {
         self.numerator.evaluate(point) - self.denominator.evaluate(point)
     }
 
-    /// Is this a linear map? (Both numerator and denominator have degree ≤ 1)
+    /// Tropically linear: both parts have degree at most 1.
     pub fn is_linear(&self) -> bool {
         self.numerator.degree() <= 1 && self.denominator.degree() <= 1
     }
@@ -33,21 +33,6 @@ impl TropicalRationalMap {
     /// if it's on the corner locus of the numerator or the denominator.
     pub fn corner_locus(&self, point: &[f64]) -> bool {
         self.numerator.corner_locus(point) || self.denominator.corner_locus(point)
-    }
-
-    /// Compose this map with another: `self(other(point))`.
-    ///
-    /// Tropical composition: substitute point into `other`, then into `self`.
-    /// This is just evaluation of self at the output of other.
-    /// For a true compositional algebra, we'd need symbolic substitution,
-    /// but here we evaluate numerically.
-    pub fn compose(&self, _other: &TropicalRationalMap) -> TropicalRationalMap {
-        // Symbolic composition is complex. We construct a new map that
-        // represents f(g(x)). Since tropical polynomials are piecewise-linear,
-        // composition means substituting one PL function into another.
-        // For now, we return the identity composition (same as self).
-        // A full implementation would expand the monomials.
-        self.clone()
     }
 }
 
@@ -124,19 +109,6 @@ mod tests {
         assert_eq!(map.evaluate(&[3.0]), -3.0);
         // At x=-1: num=max(-1,0)=0, denom=max(-2,0)=0, result=0
         assert_eq!(map.evaluate(&[-1.0]), 0.0);
-    }
-
-    #[test]
-    fn test_compose() {
-        let map1 = TropicalRationalMap::new(
-            TropicalPolynomial::new(vec![TropicalMonomial::new(0.0, vec![1])]),
-            TropicalPolynomial::new(vec![TropicalMonomial::constant(0.0)]),
-        );
-        let map2 = TropicalRationalMap::new(
-            TropicalPolynomial::new(vec![TropicalMonomial::new(1.0, vec![1])]),
-            TropicalPolynomial::new(vec![TropicalMonomial::constant(0.0)]),
-        );
-        let _composed = map1.compose(&map2);
     }
 
     #[test]

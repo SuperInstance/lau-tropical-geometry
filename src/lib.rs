@@ -1,7 +1,7 @@
 #![deny(unsafe_code)]
 //! # lau-tropical-geometry
 //!
-//! Research-grade tropical geometry over the min-plus and max-plus semirings.
+//! Tropical geometry over the max-plus semiring.
 //!
 //! Tropical geometry replaces `+` with `max` (or `min`) and `×` with `+`.
 //! The tropical semiring is `(ℝ ∪ {−∞}, max, +)`. A tropical polynomial in
