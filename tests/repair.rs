@@ -145,3 +145,16 @@ fn random_curves_match_the_polynomial() {
         }
     }
 }
+
+/// A segment has no interior as a plane polygon, however the one-variable
+/// polynomial was written.
+#[test]
+fn a_curve_in_one_variable_has_genus_zero() {
+    let line = TropicalCurve::from_monomials(
+        (0..4)
+            .map(|k| TropicalMonomial::new(0.0, vec![k]))
+            .collect(),
+    )
+    .unwrap();
+    assert_eq!(line.genus(), Some(0));
+}

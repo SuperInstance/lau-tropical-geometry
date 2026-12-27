@@ -146,7 +146,12 @@ impl TropicalCurve {
     /// Interior lattice points of the Newton polygon: the genus of a smooth
     /// curve, and an upper bound otherwise. `None` if it cannot be counted.
     pub fn genus(&self) -> Option<usize> {
-        let (interior, _) = self.newton_polygon().ok()?.pick_formula()?;
+        let polygon = self.newton_polygon().ok()?;
+        // One variable: the polygon is a segment, with nothing inside.
+        if polygon.dimension() < 2 {
+            return Some(0);
+        }
+        let (interior, _) = polygon.pick_formula()?;
         usize::try_from(interior).ok()
     }
 
