@@ -1,12 +1,16 @@
 [package]
 name = "lau-tropical-geometry"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
-description = "Research-grade tropical geometry: semirings, polynomials, curves, Newton polytopes, intersections"
+rust-version = "1.82"
+description = "Max-plus tropical geometry: polynomials, Newton polygons, plane tropical curve skeletons with balancing, mixed-area intersection counts, rational maps"
 license = "MIT"
 repository = "https://github.com/SuperInstance/lau-tropical-geometry"
+documentation = "https://docs.rs/lau-tropical-geometry"
+readme = "README.md"
+keywords = ["tropical", "geometry", "max-plus", "newton-polytope", "mathematics"]
+categories = ["mathematics", "science"]
+exclude = ["AGENT.md", "memory/", "target/"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-
-[dev-dependencies]

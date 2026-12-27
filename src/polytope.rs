@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 /// A facet (codimension-1 face) of a polytope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -8,7 +7,9 @@ pub struct Facet {
     pub normal: Vec<f64>,
     /// Offset: `normal · x = offset` is the supporting hyperplane.
     pub offset: f64,
-    /// Indices of vertices on this facet.
+    /// Indices, **into the deduplicated input point list** (the order the
+    /// points were first seen in [`NewtonPolytope::from_points`]), of the
+    /// endpoints of this facet. In 2D these are the two endpoints of the edge.
     pub vertices: Vec<usize>,
 }
 
@@ -20,9 +21,15 @@ impl Facet {
 }
 
 /// The **Newton polytope**: convex hull of exponent vectors.
+///
+/// Hull computation is implemented for ambient dimension 1 and 2 only.
+/// For dimension ≥ 3, `vertices` is the deduplicated input point list (no
+/// hull is computed) and `facets` is empty; see the per-method notes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewtonPolytope {
-    /// Vertices (exponent vectors) on the convex hull, as f64 for computation.
+    /// Vertices (exponent vectors) on the convex hull, as f64. In 2D they
+    /// are in counter-clockwise order starting from the lexicographically
+    /// smallest point; collinear boundary points are not vertices.
     pub vertices: Vec<Vec<f64>>,
     /// Facets (codimension-1 faces).
     pub facets: Vec<Facet>,
@@ -34,7 +41,22 @@ pub struct NewtonPolytope {
 
 impl NewtonPolytope {
     /// Build a Newton polytope from a set of integer points.
+    ///
+    /// Points shorter than the longest one are zero-padded to its length,
+    /// and duplicate points are removed (first occurrence kept). The empty
+    /// input gives the empty polytope of dimension 0. Never panics.
+    /// Cost: `O(m log m)` for `m` points in 2D.
     pub fn from_points(points: &[Vec<u32>]) -> Self {
+        let dim = points.iter().map(|p| p.len()).max().unwrap_or(0);
+        let mut uniq: Vec<Vec<u32>> = Vec::with_capacity(points.len());
+        for p in points {
+            let mut q = p.clone();
+            q.resize(dim, 0);
+            if !uniq.contains(&q) {
+                uniq.push(q);
+            }
+        }
+        let points = &uniq[..];
         if points.is_empty() {
             return Self {
                 vertices: vec![],
@@ -44,12 +66,17 @@ impl NewtonPolytope {
             };
         }
 
-        let dim = points[0].len();
-        let f64_points: Vec<Vec<f64>> = points.iter().map(|p| p.iter().map(|&x| x as f64).collect()).collect();
+        let f64_points: Vec<Vec<f64>> = points
+            .iter()
+            .map(|p| p.iter().map(|&x| x as f64).collect())
+            .collect();
 
         let (hull_indices, facets) = convex_hull_with_facets(&f64_points);
 
-        let vertices: Vec<Vec<f64>> = hull_indices.iter().map(|&i| f64_points[i].clone()).collect();
+        let vertices: Vec<Vec<f64>> = hull_indices
+            .iter()
+            .map(|&i| f64_points[i].clone())
+            .collect();
 
         Self {
             vertices,
@@ -59,13 +86,36 @@ impl NewtonPolytope {
         }
     }
 
-    /// Dimension of the polytope.
+    /// Ambient dimension (length of the exponent vectors), **not** the
+    /// affine dimension of the hull: a segment in the plane reports `2`.
     pub fn dimension(&self) -> usize {
         self.dim
     }
 
-    /// Normalized volume (n! times the Euclidean volume for lattice polytopes).
+    /// Euclidean volume in the ambient dimension (length in 1D, area in 2D).
+    ///
+    /// This is the plain Euclidean measure, **not** the normalised lattice
+    /// volume (`n!` times it). Lower-dimensional hulls (a segment in the
+    /// plane) have volume `0.0`. For ambient dimension ≥ 3 the volume is only
+    /// computed when the input is exactly `dim + 1` points (a simplex);
+    /// otherwise this returns `0.0` — use
+    /// [`volume_checked`](Self::volume_checked) to tell "not computed" from
+    /// "zero".
     pub fn volume(&self) -> f64 {
+        self.volume_checked().unwrap_or(0.0)
+    }
+
+    /// Like [`volume`](Self::volume), but `None` when the volume is not
+    /// computed (ambient dimension ≥ 3 and the input is not exactly
+    /// `dim + 1` points).
+    pub fn volume_checked(&self) -> Option<f64> {
+        if self.dim >= 3 && self.vertices.len() != self.dim + 1 {
+            return None;
+        }
+        Some(self.volume_raw())
+    }
+
+    fn volume_raw(&self) -> f64 {
         if self.vertices.is_empty() || self.dim == 0 {
             return 0.0;
         }
@@ -80,7 +130,8 @@ impl NewtonPolytope {
         if self.dim == 2 {
             return self.polygon_area();
         }
-        // For higher dimensions, use a triangulation approach
+        // Ambient dimension ≥ 3: simplex determinant (volume_checked has
+        // already rejected non-simplex inputs).
         self.signed_volume_abs()
     }
 
@@ -102,7 +153,7 @@ impl NewtonPolytope {
                 (i, angle)
             })
             .collect();
-        indexed.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        indexed.sort_by(|a, b| a.1.total_cmp(&b.1));
 
         let ordered: Vec<&Vec<f64>> = indexed.iter().map(|(i, _)| &self.vertices[*i]).collect();
 
@@ -130,13 +181,18 @@ impl NewtonPolytope {
         if matrix.len() == self.dim {
             determinant(&matrix).abs() / (1..=self.dim).fold(1.0, |acc, i| acc * i as f64)
         } else {
-            // Approximate: sum over triangulations
-            // For now, use a simple convex hull volume estimate
+            // Not a simplex: not computed (volume_checked returns None).
             0.0
         }
     }
 
-    /// All integer lattice points inside the polytope (including boundary).
+    /// All integer lattice points in the polytope (including boundary), in
+    /// lexicographic order with the **first** coordinate varying slowest.
+    ///
+    /// Exact in ambient dimension 1 and 2 (enumerates the bounding box and
+    /// tests each point against the facets; cost `O(box · facets)`). For
+    /// dimension ≥ 3 no facets exist, so only the input points themselves
+    /// are returned — this is **not** the lattice-point set of the hull.
     pub fn lattice_points(&self) -> Vec<Vec<u32>> {
         if self.points.is_empty() {
             return vec![];
@@ -231,23 +287,22 @@ impl NewtonPolytope {
         true
     }
 
-    /// Pick's theorem: `Area = I + B/2 - 1`.
+    /// Lattice-point counts `(I, B)`: interior and boundary lattice points.
     ///
-    /// Returns `(interior_points, boundary_points)`.
+    /// For a 2D lattice polygon with non-empty interior, Pick's theorem
+    /// `Area = I + B/2 − 1` holds for the returned numbers (pinned by tests).
+    /// Conventions for degenerate inputs: a single point gives `(0, 1)`; a
+    /// segment with lattice length `g` (in 1D or 2D) gives `(0, g + 1)`,
+    /// i.e. all its lattice points count as boundary. For ambient dimension
+    /// ≥ 3 the result is `(0, number of input points)`, which is not a
+    /// lattice-point count of the hull. Never panics.
     pub fn pick_formula(&self) -> (u64, u64) {
-        let all = self.lattice_points();
-        let _hull_set: HashSet<Vec<u32>> = self
-            .points
-            .iter()
-            .filter(|p| self.is_on_hull(p))
-            .cloned()
-            .collect();
-
-        // For boundary: points on the hull edges
-        let boundary = self.count_boundary_points();
-        let interior = all.len() as u64 - boundary;
-
-        (interior, boundary)
+        let all = self.lattice_points().len() as u64;
+        if self.vertices.len() <= 2 || self.dim != 2 {
+            return (0, all);
+        }
+        let boundary = self.count_boundary_points().min(all);
+        (all - boundary, boundary)
     }
 
     /// Count boundary lattice points.
@@ -269,7 +324,7 @@ impl NewtonPolytope {
                 (i, angle)
             })
             .collect();
-        indexed.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        indexed.sort_by(|a, b| a.1.total_cmp(&b.1));
 
         let n = indexed.len();
         let mut count: u64 = 0;
@@ -289,21 +344,24 @@ impl NewtonPolytope {
         count
     }
 
-    fn is_on_hull(&self, point: &[u32]) -> bool {
-        let f64_point: Vec<f64> = point.iter().map(|&x| x as f64).collect();
-        self.vertices.iter().any(|v| {
-            v.iter()
-                .zip(f64_point.iter())
-                .all(|(a, b)| (a - b).abs() < 1e-10)
-        })
-    }
-
-    /// Minkowski sum of two polytopes.
+    /// Minkowski sum `P + Q = {p + q}`, built from all pairwise sums of the
+    /// input points (cost `O(|P|·|Q|)` before the hull).
+    ///
+    /// Points of different lengths are zero-padded. Coordinates saturate at
+    /// `u32::MAX` instead of overflowing. The Newton polytope of a tropical
+    /// product is the Minkowski sum: `Newt(f ⊗ g) = Newt(f) + Newt(g)`.
     pub fn minkowski_sum(&self, other: &NewtonPolytope) -> NewtonPolytope {
+        let n = self.dim.max(other.dim);
         let mut sum_points: Vec<Vec<u32>> = Vec::new();
         for p1 in &self.points {
             for p2 in &other.points {
-                let sum: Vec<u32> = p1.iter().zip(p2.iter()).map(|(a, b)| a + b).collect();
+                let sum: Vec<u32> = (0..n)
+                    .map(|k| {
+                        let a = p1.get(k).copied().unwrap_or(0);
+                        let b = p2.get(k).copied().unwrap_or(0);
+                        a.saturating_add(b)
+                    })
+                    .collect();
                 if !sum_points.contains(&sum) {
                     sum_points.push(sum);
                 }
@@ -312,32 +370,48 @@ impl NewtonPolytope {
         Self::from_points(&sum_points)
     }
 
-    /// Check if the polytope is reflexive (dual is also a lattice polytope).
+    /// Is the polygon reflexive **up to lattice translation**?
+    ///
+    /// Exponent vectors are non-negative, so the origin is never an interior
+    /// point and no Newton polytope is reflexive in the strict "origin in
+    /// the interior" sense. The standard notion is therefore used: a lattice
+    /// polygon is reflexive (after translating its interior lattice point to
+    /// the origin) **iff it has exactly one interior lattice point**. There
+    /// are 16 such polygons up to unimodular equivalence; the Newton polygon
+    /// of a plane cubic, `conv{(0,0),(3,0),(0,3)}`, is one.
+    ///
+    /// Returns `false` for everything except a 2D polygon with exactly one
+    /// interior lattice point; use
+    /// [`is_reflexive_checked`](Self::is_reflexive_checked) to distinguish
+    /// "not reflexive" from "dimension not supported".
     pub fn is_reflexive(&self) -> bool {
-        // A lattice polytope containing the origin is reflexive iff
-        // the dual polytope (using facet normals) is also a lattice polytope.
-        if self.points.iter().all(|p| p.iter().all(|&x| x != 0)) {
-            // Origin not in the polytope
-            return false;
-        }
+        self.is_reflexive_checked().unwrap_or(false)
+    }
 
-        // Check that all facet normals are primitive integer vectors
-        // and offsets are integers
-        for facet in &self.facets {
-            // Check if normal can be expressed as a primitive integer vector
-            let is_integer_normal = facet
-                .normal
-                .iter()
-                .all(|n| (n - n.round()).abs() < 1e-9);
-            if !is_integer_normal {
-                return false;
-            }
-            // Offset should be a positive integer
-            if (facet.offset - facet.offset.round()).abs() > 1e-9 || facet.offset <= 0.0 {
-                return false;
-            }
+    /// `Some(answer)` in ambient dimension 2, `None` in every other
+    /// dimension (not decided by this crate).
+    pub fn is_reflexive_checked(&self) -> Option<bool> {
+        if self.dim != 2 {
+            return None;
         }
-        true
+        Some(self.pick_formula().0 == 1)
+    }
+
+    /// Mixed area `MV(P, Q) = Area(P + Q) − Area(P) − Area(Q)` of two 2D
+    /// polygons (normalisation: `MV(P, P) = 2·Area(P)`).
+    ///
+    /// By the Bernstein–Kushnirenko theorem, and its tropical counterpart,
+    /// two plane tropical curves with Newton polygons `P` and `Q` meet in
+    /// exactly `MV(P, Q)` points of their **stable** intersection, counted
+    /// with multiplicity. For full degree-`d₁` and degree-`d₂` triangles
+    /// this is `d₁·d₂` (tropical Bézout). Returns `None` unless both
+    /// polytopes have ambient dimension 2.
+    pub fn mixed_area(&self, other: &NewtonPolytope) -> Option<f64> {
+        if self.dim != 2 || other.dim != 2 {
+            return None;
+        }
+        let sum = self.minkowski_sum(other);
+        Some(sum.volume() - self.volume() - other.volume())
     }
 }
 
@@ -405,7 +479,7 @@ fn convex_hull_with_facets(points: &[Vec<f64>]) -> (Vec<usize>, Vec<Facet>) {
         return convex_hull_2d(points);
     }
 
-    // For dim > 2, return all points as vertices (simplified)
+    // For dim > 2 no hull is computed: all points are returned as vertices.
     let indices: Vec<usize> = (0..points.len()).collect();
     (indices, vec![])
 }
@@ -421,9 +495,8 @@ fn convex_hull_2d(points: &[Vec<f64>]) -> (Vec<usize>, Vec<Facet>) {
     let mut indices: Vec<usize> = (0..n).collect();
     indices.sort_by(|&a, &b| {
         points[a][0]
-            .partial_cmp(&points[b][0])
-            .unwrap()
-            .then(points[a][1].partial_cmp(&points[b][1]).unwrap())
+            .total_cmp(&points[b][0])
+            .then(points[a][1].total_cmp(&points[b][1]))
     });
 
     // Build lower hull
@@ -551,22 +624,14 @@ mod tests {
 
     #[test]
     fn test_triangle_polytope() {
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![2, 0],
-            vec![0, 2],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![2, 0], vec![0, 2]]);
         assert_eq!(p.vertices.len(), 3);
         assert_eq!(p.facets.len(), 3);
     }
 
     #[test]
     fn test_triangle_area() {
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![4, 0],
-            vec![0, 4],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![4, 0], vec![0, 4]]);
         // Area = 4*4/2 = 8
         let area = p.volume();
         assert!((area - 8.0).abs() < 1e-9, "area = {area}");
@@ -574,22 +639,13 @@ mod tests {
 
     #[test]
     fn test_unit_square_area() {
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![1, 0],
-            vec![1, 1],
-            vec![0, 1],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 0], vec![1, 1], vec![0, 1]]);
         assert!((p.volume() - 1.0).abs() < 1e-9);
     }
 
     #[test]
     fn test_lattice_points_triangle() {
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![3, 0],
-            vec![0, 3],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![3, 0], vec![0, 3]]);
         let lp = p.lattice_points();
         // Should include: (0,0), (1,0), (2,0), (3,0), (0,1), (1,1), (0,2), (1,2)... wait
         // Points inside x+y <= 3, x >= 0, y >= 0:
@@ -612,18 +668,17 @@ mod tests {
         // I + 9/2 - 1 = 9/2
         // I = 1
         // Interior points: (1,1) — that's it for x+y<3 with x,y>0... actually (1,1) has sum 2 < 3. Yes.
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![3, 0],
-            vec![0, 3],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![3, 0], vec![0, 3]]);
         let (interior, boundary) = p.pick_formula();
         assert_eq!(boundary, 9);
         assert_eq!(interior, 1);
         // Verify Pick: I + B/2 - 1 = Area
         let area = p.volume();
         let pick_area = interior as f64 + boundary as f64 / 2.0 - 1.0;
-        assert!((area - pick_area).abs() < 1e-9, "area={area}, pick={pick_area}");
+        assert!(
+            (area - pick_area).abs() < 1e-9,
+            "area={area}, pick={pick_area}"
+        );
     }
 
     #[test]
@@ -638,16 +693,8 @@ mod tests {
     #[test]
     fn test_minkowski_brunn_minkowski() {
         // vol(A+B) >= vol(A) + vol(B) (simplified Brunn-Minkowski for 2D)
-        let a = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![2, 0],
-            vec![0, 2],
-        ]);
-        let b = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![1, 0],
-            vec![0, 1],
-        ]);
+        let a = NewtonPolytope::from_points(&[vec![0, 0], vec![2, 0], vec![0, 2]]);
+        let b = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 0], vec![0, 1]]);
         let sum = a.minkowski_sum(&b);
         let vol_a = a.volume();
         let vol_b = b.volume();
@@ -669,14 +716,10 @@ mod tests {
     fn test_reflexive_triangle() {
         // The triangle with vertices (1,0), (0,1), (-1,-1) is reflexive
         // But our polytope uses u32... let's test a simple case
-        // The unit simplex {(0,0), (1,0), (0,1)} — is it reflexive? 
+        // The unit simplex {(0,0), (1,0), (0,1)} — is it reflexive?
         // Facet normals: (0,-1), (-1,0), (1,1)/sqrt(2) — the last one has non-integer normal
         // So it's NOT reflexive
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![1, 0],
-            vec![0, 1],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 0], vec![0, 1]]);
         // The origin is a vertex, so it's in the polytope
         // The normals from our algorithm may or may not be integer
         // Let's just verify the method runs without panicking
@@ -699,12 +742,7 @@ mod tests {
 
     #[test]
     fn test_collinear_points() {
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![1, 1],
-            vec![2, 2],
-            vec![3, 3],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 1], vec![2, 2], vec![3, 3]]);
         // Should be a degenerate polytope (line segment)
         assert!(p.vertices.len() <= 2);
     }

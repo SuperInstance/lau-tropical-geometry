@@ -1,10 +1,15 @@
-use serde::{Deserialize, Serialize};
 use crate::semiring::TropicalSemiring;
+use serde::{Deserialize, Serialize};
 
 /// A single tropical monomial: `coeff + Σ exponents[i] · point[i]`.
+///
+/// In tropical notation this is `coeff ⊗ x_1^{⊗e_1} ⊗ … ⊗ x_n^{⊗e_n}`, an
+/// affine-linear function of the point with non-negative integer slopes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TropicalMonomial {
+    /// The tropical coefficient (the affine constant term).
     pub coeff: f64,
+    /// Exponent vector `(e_1, …, e_n)`; entry `i` multiplies coordinate `i`.
     pub exponents: Vec<u32>,
 }
 
@@ -23,6 +28,11 @@ impl TropicalMonomial {
     }
 
     /// Evaluate at a point: `coeff + Σ exponents[i] * point[i]`.
+    ///
+    /// The sum runs over `min(exponents.len(), point.len())` coordinates:
+    /// missing coordinates are skipped (equivalent to evaluating them at
+    /// `0.0`), extra coordinates are ignored. A zero exponent contributes
+    /// exactly `0.0`, even when the coordinate is `−∞`. Never panics.
     pub fn evaluate(&self, point: &[f64]) -> f64 {
         TropicalSemiring::mul(
             self.coeff,

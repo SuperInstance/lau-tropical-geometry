@@ -2,7 +2,11 @@ use serde::{Deserialize, Serialize};
 
 /// The **max-plus tropical semiring** `(ℝ ∪ {−∞}, max, +)`.
 ///
-/// Generic over any ordered type `T`; defaults to `f64`.
+/// A zero-sized marker type; all operations are associated functions on
+/// `TropicalSemiring<f64>` (the type parameter exists for future carriers,
+/// but only `f64` has an implementation). There is no min-plus variant in
+/// this crate: to work in min-plus, negate every value
+/// (`min(a, b) = −max(−a, −b)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TropicalSemiring<T = f64>(std::marker::PhantomData<T>);
 
@@ -37,10 +41,17 @@ impl TropicalSemiring<f64> {
         a + b
     }
 
-    /// Tropical exponentiation: `n · a`.
+    /// Tropical exponentiation: `a^{⊗n} = n · a`.
+    ///
+    /// Convention: `a^{⊗0}` is the tropical one `0.0` for every `a`,
+    /// including `a = −∞` (plain `0.0 * −∞` would be NaN).
     #[inline]
     pub fn pow(a: f64, n: u32) -> f64 {
-        (n as f64) * a
+        if n == 0 {
+            Self::one()
+        } else {
+            (n as f64) * a
+        }
     }
 
     /// Verify idempotency: `max(a, a) == a`.
@@ -48,7 +59,8 @@ impl TropicalSemiring<f64> {
         Self::add(a, a) == a
     }
 
-    /// Verify distributivity: `max(a, b + c) == max(a + c, b + c)`.
+    /// Verify distributivity: `a + max(b, c) == max(a + b, a + c)`
+    /// (absolute tolerance `1e-10`).
     ///
     /// This checks that tropical multiplication distributes over tropical addition:
     /// `a ⊗ (b ⊕ c) = (a ⊗ b) ⊕ (a ⊗ c)`.
@@ -73,17 +85,14 @@ impl TropicalSemiring<f64> {
         Self::add(a, b) == Self::add(b, a)
     }
 
-    /// Verify absorption: `max(a, a+b) == a` when b ≤ 0 (tropical zero).
-    /// In general: `a ⊕ (a ⊗ b) = a` when b ≤ tropical one (0).
+    /// Check the absorption identity `a ⊕ (a ⊗ b) = a`, i.e.
+    /// `max(a, a + b) == a`.
+    ///
+    /// For finite `a` this holds **iff `b ≤ 0`** (`b` at most the tropical
+    /// one), so the function returns `false` for finite `a` and `b > 0`.
+    /// (Earlier releases returned `true` unconditionally when `b > 0`.)
     pub fn verify_absorption(a: f64, b: f64) -> bool {
-        let lhs = Self::add(a, Self::mul(a, b));
-        // lhs = max(a, a+b), which equals a iff b ≤ 0
-        if b <= 0.0 {
-            (lhs - a).abs() < 1e-10
-        } else {
-            // not guaranteed
-            true
-        }
+        Self::add(a, Self::mul(a, b)) == a
     }
 }
 
@@ -181,6 +190,9 @@ mod tests {
     #[test]
     fn test_mul_with_zero() {
         // a + (-∞) = -∞
-        assert_eq!(TropicalSemiring::mul(5.0, TropicalSemiring::zero()), f64::NEG_INFINITY);
+        assert_eq!(
+            TropicalSemiring::mul(5.0, TropicalSemiring::zero()),
+            f64::NEG_INFINITY
+        );
     }
 }
