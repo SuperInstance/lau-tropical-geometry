@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use crate::semiring::TropicalSemiring;
+use serde::{Deserialize, Serialize};
 
 /// A single tropical monomial: `coeff + Σ exponents[i] · point[i]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

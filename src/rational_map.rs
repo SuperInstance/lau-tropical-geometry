@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use crate::polynomial::TropicalPolynomial;
+use serde::{Deserialize, Serialize};
 
 /// A tropical rational map: numerator / denominator in the tropical sense.
 ///
@@ -13,7 +13,10 @@ pub struct TropicalRationalMap {
 impl TropicalRationalMap {
     /// Create a new tropical rational map.
     pub fn new(numerator: TropicalPolynomial, denominator: TropicalPolynomial) -> Self {
-        Self { numerator, denominator }
+        Self {
+            numerator,
+            denominator,
+        }
     }
 
     /// Evaluate at a point: `num(point) - denom(point)`.
@@ -74,24 +77,16 @@ mod tests {
 
     #[test]
     fn test_is_linear() {
-        let num = TropicalPolynomial::new(vec![
-            TropicalMonomial::new(1.0, vec![1, 0]),
-        ]);
-        let denom = TropicalPolynomial::new(vec![
-            TropicalMonomial::new(0.0, vec![0, 1]),
-        ]);
+        let num = TropicalPolynomial::new(vec![TropicalMonomial::new(1.0, vec![1, 0])]);
+        let denom = TropicalPolynomial::new(vec![TropicalMonomial::new(0.0, vec![0, 1])]);
         let map = TropicalRationalMap::new(num, denom);
         assert!(map.is_linear());
     }
 
     #[test]
     fn test_is_not_linear() {
-        let num = TropicalPolynomial::new(vec![
-            TropicalMonomial::new(0.0, vec![2, 0]),
-        ]);
-        let denom = TropicalPolynomial::new(vec![
-            TropicalMonomial::new(0.0, vec![0, 1]),
-        ]);
+        let num = TropicalPolynomial::new(vec![TropicalMonomial::new(0.0, vec![2, 0])]);
+        let denom = TropicalPolynomial::new(vec![TropicalMonomial::new(0.0, vec![0, 1])]);
         let map = TropicalRationalMap::new(num, denom);
         assert!(!map.is_linear());
     }
@@ -105,9 +100,7 @@ mod tests {
             TropicalMonomial::new(0.0, vec![0, 1]),
             TropicalMonomial::constant(0.0),
         ]);
-        let denom = TropicalPolynomial::new(vec![
-            TropicalMonomial::constant(0.0),
-        ]);
+        let denom = TropicalPolynomial::new(vec![TropicalMonomial::constant(0.0)]);
         let map = TropicalRationalMap::new(num, denom);
 
         assert!(map.corner_locus(&[0.0, 0.0]));

@@ -45,11 +45,17 @@ impl NewtonPolytope {
         }
 
         let dim = points[0].len();
-        let f64_points: Vec<Vec<f64>> = points.iter().map(|p| p.iter().map(|&x| x as f64).collect()).collect();
+        let f64_points: Vec<Vec<f64>> = points
+            .iter()
+            .map(|p| p.iter().map(|&x| x as f64).collect())
+            .collect();
 
         let (hull_indices, facets) = convex_hull_with_facets(&f64_points);
 
-        let vertices: Vec<Vec<f64>> = hull_indices.iter().map(|&i| f64_points[i].clone()).collect();
+        let vertices: Vec<Vec<f64>> = hull_indices
+            .iter()
+            .map(|&i| f64_points[i].clone())
+            .collect();
 
         Self {
             vertices,
@@ -325,10 +331,7 @@ impl NewtonPolytope {
         // and offsets are integers
         for facet in &self.facets {
             // Check if normal can be expressed as a primitive integer vector
-            let is_integer_normal = facet
-                .normal
-                .iter()
-                .all(|n| (n - n.round()).abs() < 1e-9);
+            let is_integer_normal = facet.normal.iter().all(|n| (n - n.round()).abs() < 1e-9);
             if !is_integer_normal {
                 return false;
             }
@@ -551,22 +554,14 @@ mod tests {
 
     #[test]
     fn test_triangle_polytope() {
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![2, 0],
-            vec![0, 2],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![2, 0], vec![0, 2]]);
         assert_eq!(p.vertices.len(), 3);
         assert_eq!(p.facets.len(), 3);
     }
 
     #[test]
     fn test_triangle_area() {
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![4, 0],
-            vec![0, 4],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![4, 0], vec![0, 4]]);
         // Area = 4*4/2 = 8
         let area = p.volume();
         assert!((area - 8.0).abs() < 1e-9, "area = {area}");
@@ -574,22 +569,13 @@ mod tests {
 
     #[test]
     fn test_unit_square_area() {
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![1, 0],
-            vec![1, 1],
-            vec![0, 1],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 0], vec![1, 1], vec![0, 1]]);
         assert!((p.volume() - 1.0).abs() < 1e-9);
     }
 
     #[test]
     fn test_lattice_points_triangle() {
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![3, 0],
-            vec![0, 3],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![3, 0], vec![0, 3]]);
         let lp = p.lattice_points();
         // Should include: (0,0), (1,0), (2,0), (3,0), (0,1), (1,1), (0,2), (1,2)... wait
         // Points inside x+y <= 3, x >= 0, y >= 0:
@@ -612,18 +598,17 @@ mod tests {
         // I + 9/2 - 1 = 9/2
         // I = 1
         // Interior points: (1,1) — that's it for x+y<3 with x,y>0... actually (1,1) has sum 2 < 3. Yes.
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![3, 0],
-            vec![0, 3],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![3, 0], vec![0, 3]]);
         let (interior, boundary) = p.pick_formula();
         assert_eq!(boundary, 9);
         assert_eq!(interior, 1);
         // Verify Pick: I + B/2 - 1 = Area
         let area = p.volume();
         let pick_area = interior as f64 + boundary as f64 / 2.0 - 1.0;
-        assert!((area - pick_area).abs() < 1e-9, "area={area}, pick={pick_area}");
+        assert!(
+            (area - pick_area).abs() < 1e-9,
+            "area={area}, pick={pick_area}"
+        );
     }
 
     #[test]
@@ -638,16 +623,8 @@ mod tests {
     #[test]
     fn test_minkowski_brunn_minkowski() {
         // vol(A+B) >= vol(A) + vol(B) (simplified Brunn-Minkowski for 2D)
-        let a = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![2, 0],
-            vec![0, 2],
-        ]);
-        let b = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![1, 0],
-            vec![0, 1],
-        ]);
+        let a = NewtonPolytope::from_points(&[vec![0, 0], vec![2, 0], vec![0, 2]]);
+        let b = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 0], vec![0, 1]]);
         let sum = a.minkowski_sum(&b);
         let vol_a = a.volume();
         let vol_b = b.volume();
@@ -669,14 +646,10 @@ mod tests {
     fn test_reflexive_triangle() {
         // The triangle with vertices (1,0), (0,1), (-1,-1) is reflexive
         // But our polytope uses u32... let's test a simple case
-        // The unit simplex {(0,0), (1,0), (0,1)} — is it reflexive? 
+        // The unit simplex {(0,0), (1,0), (0,1)} — is it reflexive?
         // Facet normals: (0,-1), (-1,0), (1,1)/sqrt(2) — the last one has non-integer normal
         // So it's NOT reflexive
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![1, 0],
-            vec![0, 1],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 0], vec![0, 1]]);
         // The origin is a vertex, so it's in the polytope
         // The normals from our algorithm may or may not be integer
         // Let's just verify the method runs without panicking
@@ -699,12 +672,7 @@ mod tests {
 
     #[test]
     fn test_collinear_points() {
-        let p = NewtonPolytope::from_points(&[
-            vec![0, 0],
-            vec![1, 1],
-            vec![2, 2],
-            vec![3, 3],
-        ]);
+        let p = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 1], vec![2, 2], vec![3, 3]]);
         // Should be a degenerate polytope (line segment)
         assert!(p.vertices.len() <= 2);
     }

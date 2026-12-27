@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
 use crate::monomial::TropicalMonomial;
 use crate::polytope::NewtonPolytope;
+use serde::{Deserialize, Serialize};
 
 /// A tropical polynomial: the max of several tropical monomials.
 ///
@@ -13,7 +13,11 @@ pub struct TropicalPolynomial {
 impl TropicalPolynomial {
     /// Create a polynomial from monomials, normalizing exponents to the correct dimension.
     pub fn new(monomials: Vec<TropicalMonomial>) -> Self {
-        let nvar = monomials.iter().map(|m| m.num_variables()).max().unwrap_or(0);
+        let nvar = monomials
+            .iter()
+            .map(|m| m.num_variables())
+            .max()
+            .unwrap_or(0);
         let monomials = monomials
             .into_iter()
             .map(|mut m| {
@@ -36,7 +40,10 @@ impl TropicalPolynomial {
 
     /// Number of variables (from the first monomial; all should agree).
     pub fn num_variables(&self) -> usize {
-        self.monomials.first().map(|m| m.num_variables()).unwrap_or(0)
+        self.monomials
+            .first()
+            .map(|m| m.num_variables())
+            .unwrap_or(0)
     }
 
     /// Total degree: max degree among monomials.

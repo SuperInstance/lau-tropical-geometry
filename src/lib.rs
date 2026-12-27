@@ -9,18 +9,18 @@
 //! (where ≥ 2 monomials simultaneously attain the maximum) is the **tropical
 //! hypersurface** — a polyhedral complex of codimension 1.
 
-pub mod semiring;
+pub mod curve;
+pub mod intersection;
 pub mod monomial;
 pub mod polynomial;
 pub mod polytope;
-pub mod curve;
 pub mod rational_map;
-pub mod intersection;
+pub mod semiring;
 
-pub use semiring::TropicalSemiring;
+pub use curve::{TropicalCurve, TropicalEdge, TropicalVertex};
+pub use intersection::TropicalIntersection;
 pub use monomial::TropicalMonomial;
 pub use polynomial::TropicalPolynomial;
-pub use polytope::{NewtonPolytope, Facet};
-pub use curve::{TropicalCurve, TropicalEdge, TropicalVertex};
+pub use polytope::{Facet, NewtonPolytope};
 pub use rational_map::TropicalRationalMap;
-pub use intersection::TropicalIntersection;
+pub use semiring::TropicalSemiring;

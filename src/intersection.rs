@@ -55,11 +55,7 @@ impl TropicalIntersection {
     }
 
     /// Refine a single intersection point using Newton-like iteration.
-    fn refine_point(
-        h1: &TropicalPolynomial,
-        h2: &TropicalPolynomial,
-        point: &[f64],
-    ) -> Vec<f64> {
+    fn refine_point(h1: &TropicalPolynomial, h2: &TropicalPolynomial, point: &[f64]) -> Vec<f64> {
         // Simple perturbation: nudge towards where both are still on corner locus
         let eps = 1e-6;
         let dim = point.len();
@@ -214,7 +210,9 @@ mod tests {
         let intersection = TropicalIntersection::stable_intersect(&h1, &h2, &grid);
         // Should include points near (0, 0)
         // On the grid with step 0.5, (0,0) is exactly a grid point
-        let _has_origin = intersection.iter().any(|p| p[0].abs() < 0.01 && p[1].abs() < 0.01);
+        let _has_origin = intersection
+            .iter()
+            .any(|p| p[0].abs() < 0.01 && p[1].abs() < 0.01);
         // Note: for h1 = max(x,0), at (0,y) both monomials give 0, so corner locus
         // Similarly for h2 = max(y,0) at (x,0)
         // Their intersection at (0,0) should be detected

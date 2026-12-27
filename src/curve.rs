@@ -1,7 +1,7 @@
-use serde::{Deserialize, Serialize};
-use crate::polynomial::TropicalPolynomial;
 use crate::monomial::TropicalMonomial;
+use crate::polynomial::TropicalPolynomial;
 use crate::polytope::NewtonPolytope;
+use serde::{Deserialize, Serialize};
 
 /// A tropical edge in the 1-skeleton of a tropical curve.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,9 +97,9 @@ impl TropicalCurve {
         // Deduplicate vertices
         let mut deduped: Vec<(f64, f64, Vec<usize>)> = Vec::new();
         for vp in &vertex_points {
-            let is_dup = deduped.iter().any(|(x, y, _)| {
-                (x - vp.0).abs() < 1e-9 && (y - vp.1).abs() < 1e-9
-            });
+            let is_dup = deduped
+                .iter()
+                .any(|(x, y, _)| (x - vp.0).abs() < 1e-9 && (y - vp.1).abs() < 1e-9);
             if !is_dup {
                 deduped.push(vp.clone());
             }
@@ -279,10 +279,15 @@ mod tests {
         let curve = make_max_xyz();
         // At (0,0), all three monomials are equal: x=0, y=0, 0=0
         // So there should be a vertex at (0,0)
-        let has_origin = curve.curve_vertices.iter().any(|v| {
-            v.point.0.abs() < 1e-9 && v.point.1.abs() < 1e-9
-        });
-        assert!(has_origin, "should have vertex at origin, vertices: {:?}", curve.curve_vertices);
+        let has_origin = curve
+            .curve_vertices
+            .iter()
+            .any(|v| v.point.0.abs() < 1e-9 && v.point.1.abs() < 1e-9);
+        assert!(
+            has_origin,
+            "should have vertex at origin, vertices: {:?}",
+            curve.curve_vertices
+        );
     }
 
     #[test]
@@ -316,9 +321,10 @@ mod tests {
     fn test_is_smooth_trivalent() {
         let curve = make_max_xyz();
         // The origin vertex has 3 monomials active, so valence 3
-        let origin = curve.curve_vertices.iter().find(|v| {
-            v.point.0.abs() < 1e-9 && v.point.1.abs() < 1e-9
-        });
+        let origin = curve
+            .curve_vertices
+            .iter()
+            .find(|v| v.point.0.abs() < 1e-9 && v.point.1.abs() < 1e-9);
         if let Some(v) = origin {
             assert_eq!(v.valence, 3);
         }
@@ -340,9 +346,10 @@ mod tests {
             TropicalMonomial::constant(0.0),
         ]);
         // Should have a vertex at origin
-        let has_origin = curve.curve_vertices.iter().any(|v| {
-            v.point.0.abs() < 1e-9 && v.point.1.abs() < 1e-9
-        });
+        let has_origin = curve
+            .curve_vertices
+            .iter()
+            .any(|v| v.point.0.abs() < 1e-9 && v.point.1.abs() < 1e-9);
         assert!(has_origin);
         // Newton polygon: {(2,0), (0,2), (0,0)}, boundary x+y=2
         // (1,1) is on the boundary (1+1=2), so interior = 0, genus = 0

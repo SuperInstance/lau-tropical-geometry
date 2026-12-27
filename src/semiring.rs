@@ -181,6 +181,9 @@ mod tests {
     #[test]
     fn test_mul_with_zero() {
         // a + (-∞) = -∞
-        assert_eq!(TropicalSemiring::mul(5.0, TropicalSemiring::zero()), f64::NEG_INFINITY);
+        assert_eq!(
+            TropicalSemiring::mul(5.0, TropicalSemiring::zero()),
+            f64::NEG_INFINITY
+        );
     }
 }
