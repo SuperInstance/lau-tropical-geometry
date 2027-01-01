@@ -8,7 +8,7 @@ rational maps with symbolic composition.
 
 ```toml
 [dependencies]
-lau-tropical-geometry = "0.1.1"
+lau-tropical-geometry = "0.2"
 ```
 
 ## Why it exists
@@ -37,6 +37,27 @@ Negative space — what this crate is not:
 - **Not a ReLU-network compiler.** `TropicalRationalMap` is the
   function class ReLU networks compute, but the crate does not translate
   networks into maps.
+
+Corrections in the 0.2 line: the curve edges were wrong — the tropical
+line was reported unbalanced, and a curve without a vertex had no edges
+at all; edges are now segments, rays and whole lines, each with a point
+on it and both end vertices. `TropicalCurve::new` and
+`from_monomials`, `NewtonPolytope::from_points` and
+`minkowski_sum` return `Result`, and `genus`, `pick_formula` and
+`lattice_points` return `Option`, so invalid input is refused instead
+of answered. Polytopes are one- or two-dimensional only (higher
+dimensions gave wrong volumes and hulls), collinear points no longer
+panic, and facet normals are primitive integer vectors. `is_reflexive`
+is now the lattice-polygon test up to translation (it was never true
+before for the usual reflexive polygons). The genus of a curve in one
+variable is 0 (it was the degree less one). NaN is no longer dropped by
+max, and a missing coordinate gives NaN. `verify_absorption` now
+returns `false` for `b > 0` as its own documentation promised. The
+composition is `try_compose`, which answers `None` instead of
+panicking; `compose` (which returned `self` unchanged),
+`verify_bezout` and `refine_intersection` (neither did what it named)
+are gone, and the grid sampler `stable_intersect` is renamed
+`common_points`, because it only filters the points it is given.
 
 ## Theory
 
@@ -156,7 +177,7 @@ let line = TropicalPolynomial::new(vec![
 assert_eq!(line.evaluate(&[2.0, 1.0]), 2.0);
 assert_eq!(line.active_monomials(&[0.0, 0.0]), vec![0, 1, 2]);
 
-let c = TropicalCurve::new(line.clone());
+let c = TropicalCurve::new(line.clone()).unwrap();
 assert_eq!(c.curve_vertices.len(), 1);
 assert_eq!(c.num_rays(), 3);
 assert!(c.is_balanced() && c.is_smooth());
@@ -167,19 +188,20 @@ let conic = TropicalCurve::from_monomials(
         .iter()
         .map(|&(i, j, c)| TropicalMonomial::new(c, vec![i, j]))
         .collect(),
-);
+)
+.unwrap();
 let mut pts: Vec<(f64, f64)> = conic.curve_vertices.iter().map(|v| v.point).collect();
 pts.sort_by(|a, b| a.partial_cmp(b).unwrap());
 assert_eq!(pts, vec![(1.0, 1.0), (2.0, 2.0), (2.0, 3.0), (3.0, 2.0)]);
 assert_eq!(conic.num_rays(), 6);
 assert_eq!(conic.edges.len() - conic.num_rays(), 3);
 assert!(conic.is_balanced() && conic.is_smooth());
-assert_eq!(conic.genus(), 0);
+assert_eq!(conic.genus(), Some(0));
 
 // Pick and reflexivity on the cubic triangle.
-let t3 = NewtonPolytope::from_points(&[vec![0, 0], vec![3, 0], vec![0, 3]]);
+let t3 = NewtonPolytope::from_points(&[vec![0, 0], vec![3, 0], vec![0, 3]]).unwrap();
 assert_eq!(t3.volume(), 4.5);
-assert_eq!(t3.pick_formula(), (1, 9));
+assert_eq!(t3.pick_formula().unwrap(), (1, 9));
 assert!(t3.is_reflexive());
 
 // Tropical Bézout: conic · cubic = 6.
@@ -223,12 +245,12 @@ deterministic; none allocate beyond their outputs.
 (tolerance `1e-10`), `verify_add_associative`, `verify_mul_associative`,
 `verify_add_commutative`, `verify_absorption` return `bool` and never
 panic; they evaluate an identity on the given numbers, nothing more.
+`verify_absorption(a, b)` is `false` for `b > 0`, as documented.
 
 **`TropicalMonomial { coeff: f64, exponents: Vec<u32> }`**: `new`,
-`constant`, `evaluate(&self, point: &[f64]) -> f64` (sums over
-`min(exponents.len(), point.len())` coordinates — a short point
-silently treats missing coordinates as 0), `degree`, `num_variables`,
-`exponent_vector`. Never panic.
+`constant`, `evaluate(&self, point: &[f64]) -> f64` (NaN if the point
+lacks a coordinate for a variable that appears in the monomial),
+`degree`, `num_variables`, `exponent_vector`. Never panics.
 
 **`TropicalPolynomial { monomials: Vec<TropicalMonomial> }`**:
 
@@ -241,59 +263,54 @@ silently treats missing coordinates as 0), `degree`, `num_variables`,
 | `try_mul(&Self) -> Option<Self>` (simplified product) | O(n·m) | `None` on `u32` exponent overflow |
 | `try_pow(u32) -> Option<Self>` | O(n·vars) | `None` on overflow |
 | `simplify(&mut self)` (merge equal exponents, keep max coeff, sort) | O(n log n) | none |
-| `newton_polytope() -> NewtonPolytope` | see below | none |
+| `newton_polytope() -> Result<NewtonPolytope, String>` | see below | `Err` if the exponents are not 1- or 2-dimensional |
 
 **`NewtonPolytope`** (`vertices: Vec<Vec<f64>>`, `facets: Vec<Facet>`):
-`from_points(&[Vec<u32>])` zero-pads ragged points and removes
-duplicates; never panics. `dimension()` is the *ambient* dimension.
-`volume() -> f64` is Euclidean (not `n!`-normalised) and returns `0.0`
-when not computed; `volume_checked() -> Option<f64>` returns `None` in
-that case (dimension ≥ 3 and not a simplex). `lattice_points()`,
-`pick_formula() -> (u64, u64)`, `is_reflexive()`,
-`is_reflexive_checked() -> Option<bool>` (`None` unless dimension 2),
-`minkowski_sum(&Self) -> Self` (O(|P|·|Q|), saturating), and
-`mixed_area(&Self) -> Option<f64>` (`None` unless both are 2D). In 2D,
-facets carry unit outward normals and `normal · x = offset`.
+`from_points(&[Vec<u32>]) -> Result<Self, String>` refuses an empty
+point set, points of different lengths, a dimension other than 1 or 2,
+and more than `MAX_POINTS` points; it never panics. `dimension()` is
+the *ambient* dimension. `volume() -> f64` is Euclidean (not
+`n!`-normalised). `lattice_points() -> Option<Vec<Vec<u32>>>` and
+`pick_formula() -> Option<(u64, u64)>` answer `None` when they cannot
+be counted. `is_reflexive() -> bool` is the up-to-translation test and
+is `false` outside dimension 2. `minkowski_sum(&Self) -> Result<Self,
+String>` is O(|P|·|Q|) and saturating, and `mixed_area(&Self) ->
+Option<f64>` is `None` unless both are 2D. In 2D, facets carry
+primitive outward normals and `normal · x = offset`.
 
-**`TropicalCurve`**: `new(TropicalPolynomial) -> Self` **panics** if a
-monomial has more than 2 exponents; `try_new` returns `None` instead;
-`from_monomials` = `new(TropicalPolynomial::new(..))`. Construction pads
-to 2 variables, simplifies, and costs O(n⁴) for `n` monomials (O(n³)
-vertex triples × O(n) evaluation). Queries: `curve_vertices`, `edges`
-(`TropicalEdge { direction, weight, vertices: (usize, Option<usize>) }`),
-`num_rays`, `ray_weight_total` (lattice perimeter of the polygon),
-`balance_vector(&TropicalVertex) -> Option<(f64, f64)>` (`None` for a
-foreign vertex), `balancing`, `is_balanced`, `is_smooth`, `genus`,
-`newton_polygon`.
+**`TropicalCurve`**: `new(TropicalPolynomial) -> Result<Self, String>`
+is an error for no terms, more than two variables, a NaN or infinite
+coefficient, or more than `MAX_TERMS`/`MAX_EXPONENT`; `from_monomials`
+has the same contract. Queries: `curve_vertices`, `edges`
+(`TropicalEdge { direction, weight, point, vertices: (Option<usize>,
+Option<usize>) }` — a segment has both end vertices, a ray only the
+first, a whole line neither), `num_rays`, `ray_weight_total` (lattice
+perimeter of the polygon), `balancing`, `is_balanced`, `is_smooth`,
+`genus() -> Option<usize>` (the interior lattice points of the Newton
+polygon; 0 for a curve in one variable), `newton_polygon() -> Result`.
 
 **`TropicalIntersection`**: `bernstein_count(&f, &g) -> Option<f64>`
 is exact (`None` unless both have exactly 2 variables).
-`stable_intersect(&f, &g, grid: &[Vec<f64>]) -> Vec<Vec<f64>>`,
-`verify_bezout`, and `refine_intersection` are **grid-sampling
-heuristics**: they test the supplied points against both corner loci at
-tolerance `1e-10`. Despite the name, `stable_intersect` does not compute
-the stable intersection, and `verify_bezout` is not a test of Bézout's
-theorem (it compares a grid-dependent count with `d₁·d₂`).
+`common_points(&f, &g, points: &[Vec<f64>]) -> Vec<Vec<f64>>` only
+filters the points it is given — it does not find or count
+intersections.
 
 **`TropicalRationalMap { numerator, denominator }`**: `evaluate`
 (`num − den`, IEEE arithmetic: an empty denominator gives `+∞`),
 `is_linear` (degree ≤ 1 test on the representation — `max(x, 0)` passes
 though it has a kink), `corner_locus` (union of both loci; may contain
-cancelled kinks), `try_compose(&inner) -> Option<Self>` (`None` if the
-outer map has > 1 variable, an empty part, or an exponent overflows),
-and `compose`, which **panics** in exactly those cases.
+cancelled kinks), and `try_compose(&inner) -> Option<Self>` (`None` if
+the outer map has > 1 variable, an empty part, or an exponent overflows).
 
 ## Honest limitations
 
 - Hulls, facets, lattice points, Pick counts, and reflexivity are exact
-  only in ambient dimension ≤ 2. In dimension ≥ 3 no hull is computed:
-  `vertices` is the input list, `facets` is empty, `lattice_points`
-  returns the input points, `volume` is computed only for a
-  `dim + 1`-point simplex.
-- The curve skeleton is found from vertices. A curve with no vertex
-  (Newton polygon a segment, e.g. `max(x, 0)` or `max(0, x, 2x)`) has an
-  empty `edges` list although its corner locus is a union of parallel
-  lines. Vertices closer than the probe step `1e-6·max(1, |v|)` are not
+  only in ambient dimension 1 or 2. In dimension ≥ 3 nothing is
+  computed: the point set is refused.
+- The curve skeleton is found from the tied monomials. A curve whose
+  Newton polygon is a segment (e.g. `max(x, 0)`) has no vertex and no
+  bounded edge, although its corner locus is a union of parallel lines.
+  Vertices closer than the probe step `1e-6·max(1, |v|)` are not
   resolved, and all tie tests use absolute tolerances (`1e-10`, `1e-9`),
   so coefficients of very large magnitude lose resolution.
 - Curve construction is O(n⁴) in the number of monomials; a degree-10
@@ -301,9 +318,8 @@ and `compose`, which **panics** in exactly those cases.
 - Only curves (2 variables) get a skeleton; there is no surface or
   higher-codimension machinery and no Gröbner/initial-ideal
   computation.
-- `stable_intersect`, `verify_bezout`, `refine_intersection` are grid
-  heuristics (see API guide); only `bernstein_count` is exact, and it
-  counts points without locating them.
+- `bernstein_count` counts points of the stable intersection without
+  locating them; `common_points` only filters the points it is given.
 - Exponents are `u32`; products and powers return `None` on overflow.
   Coefficients are `f64` with IEEE semantics; NaN coefficients are not
   rejected.
@@ -365,19 +381,14 @@ Newton polygons, or intersection counts? Start at *Worked examples*.
 Each item is sized for one sitting; "done" means
 `cargo test --all-targets` passes with the new test.
 
-- **Edges of vertex-free curves.** In `src/curve.rs`, when
-  `curve_vertices` is empty but the polynomial has ≥ 2 distinct
-  exponents, emit the parallel lines as edges with a new
-  `vertices: (usize, Option<usize>)` convention or a new field. Pin:
-  `max(x, 0)` yields one weight-1 line.
 - **Locate stable intersection points.** Add
   `TropicalIntersection::stable_points(&TropicalCurve, &TropicalCurve)`
   intersecting edges segment-by-segment with multiplicity
   `w₁w₂|det(u₁, u₂)|`. Pin: the multiplicities sum to
   `bernstein_count` for the degree pairs in `bezout_by_mixed_area`.
-- **3D hulls.** Replace the "all points are vertices" branch in
-  `convex_hull_with_facets` with a gift-wrapping hull. Pin: unit cube
-  `volume_checked() == Some(1.0)` and 27 lattice points for `[0,2]³`.
+- **Higher-dimensional polytopes.** The hull, facet and lattice-point
+  code is exact in dimensions 1 and 2 only; a gift-wrapping hull would
+  let the same code serve dimension 3.
 - **Min-plus wrapper.** A `MinPlus` newtype that negates on the way in
   and out. Pin: `min(a, b)` laws on the semiring sweep.
 

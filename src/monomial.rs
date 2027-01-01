@@ -28,12 +28,11 @@ impl TropicalMonomial {
     }
 
     /// Evaluate at a point: `coeff + Σ exponents[i] * point[i]`.
-    ///
-    /// The sum runs over `min(exponents.len(), point.len())` coordinates:
-    /// missing coordinates are skipped (equivalent to evaluating them at
-    /// `0.0`), extra coordinates are ignored. A zero exponent contributes
-    /// exactly `0.0`, even when the coordinate is `−∞`. Never panics.
+    /// NaN if the point lacks a coordinate for a variable that appears.
     pub fn evaluate(&self, point: &[f64]) -> f64 {
+        if self.exponents.iter().skip(point.len()).any(|&e| e != 0) {
+            return f64::NAN;
+        }
         TropicalSemiring::mul(
             self.coeff,
             self.exponents
@@ -46,7 +45,7 @@ impl TropicalMonomial {
 
     /// Total degree: sum of all exponents.
     pub fn degree(&self) -> u32 {
-        self.exponents.iter().sum()
+        self.exponents.iter().fold(0, |a, &e| a.saturating_add(e))
     }
 
     /// Number of variables.

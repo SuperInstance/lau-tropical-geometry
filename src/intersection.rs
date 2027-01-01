@@ -1,13 +1,6 @@
 use crate::polynomial::TropicalPolynomial;
 
-/// Intersections of tropical hypersurfaces: an exact intersection *count*
-/// (Bernstein / tropical Bézout, via mixed area) and grid-sampling
-/// heuristics for *locating* intersection points.
-///
-/// Only [`bernstein_count`](Self::bernstein_count) is exact. The
-/// grid-based methods test the given sample points one by one; they do not
-/// compute the stable intersection, and their point counts depend on the
-/// grid, not on the geometry.
+/// Common points of two tropical hypersurfaces.
 pub struct TropicalIntersection;
 
 impl TropicalIntersection {
@@ -26,104 +19,23 @@ impl TropicalIntersection {
         if h1.num_variables() != 2 || h2.num_variables() != 2 {
             return None;
         }
-        h1.newton_polytope().mixed_area(&h2.newton_polytope())
+        let a = h1.newton_polytope().ok()?;
+        let b = h2.newton_polytope().ok()?;
+        a.mixed_area(&b)
     }
 
-    /// Grid points lying on **both** corner loci (≥ 2 monomials of each
-    /// polynomial maximal, absolute tolerance `1e-10`).
-    ///
-    /// This is a sampling of the *set-theoretic* intersection at the given
-    /// points, **not** the stable intersection: a grid point is reported
-    /// only if it lies on both loci to within `1e-10`, so generic grids
-    /// usually miss isolated intersection points, and curves that share a
-    /// segment produce as many points as the grid has on that segment.
-    /// Cost `O(|grid| · (|h1| + |h2|))`. Never panics.
-    pub fn stable_intersect(
+    /// The given points that lie on both corner loci. This only filters the
+    /// points; it does not find or count intersections.
+    pub fn common_points(
         h1: &TropicalPolynomial,
         h2: &TropicalPolynomial,
-        grid: &[Vec<f64>],
+        points: &[Vec<f64>],
     ) -> Vec<Vec<f64>> {
-        grid.iter()
-            .filter(|point| h1.corner_locus(point) && h2.corner_locus(point))
+        points
+            .iter()
+            .filter(|p| h1.corner_locus(p) && h2.corner_locus(p))
             .cloned()
             .collect()
-    }
-
-    /// `stable_intersect(h1, h2, grid).len() <= deg(h1) · deg(h2)`.
-    ///
-    /// **Not a test of Bézout's theorem.** It compares a grid-dependent
-    /// count of sampled points with the Bézout number; it returns `false`
-    /// whenever the two curves share a segment that the grid samples more
-    /// than `d₁·d₂` times, and `true` whenever the grid misses the
-    /// intersection. For the exact count use
-    /// [`bernstein_count`](Self::bernstein_count).
-    pub fn verify_bezout(
-        h1: &TropicalPolynomial,
-        h2: &TropicalPolynomial,
-        grid: &[Vec<f64>],
-    ) -> bool {
-        let intersection = Self::stable_intersect(h1, h2, grid);
-        let bezout_bound = h1.degree() as usize * h2.degree() as usize;
-        intersection.len() <= bezout_bound
-    }
-
-    /// For each point returned by [`stable_intersect`](Self::stable_intersect),
-    /// run `iterations` greedy coordinate nudges of `±1e-6` that increase
-    /// `|active(h1)| · |active(h2)|`.
-    ///
-    /// A heuristic: each step moves at most `1e-6` per coordinate, so it can
-    /// only move a point onto a higher-valence spot that is already within
-    /// `iterations · 1e-6`. It is not Newton's method and does not find
-    /// intersection points the grid missed.
-    pub fn refine_intersection(
-        h1: &TropicalPolynomial,
-        h2: &TropicalPolynomial,
-        grid: &[Vec<f64>],
-        iterations: usize,
-    ) -> Vec<Vec<f64>> {
-        let coarse = Self::stable_intersect(h1, h2, grid);
-        let mut refined = Vec::new();
-
-        for point in &coarse {
-            let mut p = point.clone();
-            for _ in 0..iterations {
-                p = Self::refine_point(h1, h2, &p);
-            }
-            refined.push(p);
-        }
-
-        refined
-    }
-
-    /// One greedy nudge step (see `refine_intersection`).
-    fn refine_point(h1: &TropicalPolynomial, h2: &TropicalPolynomial, point: &[f64]) -> Vec<f64> {
-        // Simple perturbation: nudge towards where both are still on corner locus
-        let eps = 1e-6;
-        let dim = point.len();
-        let mut best = point.to_vec();
-        let mut best_score = Self::intersection_score(h1, h2, point);
-
-        for d in 0..dim {
-            for &delta in &[-eps, eps] {
-                let mut candidate = point.to_vec();
-                candidate[d] += delta;
-                let score = Self::intersection_score(h1, h2, &candidate);
-                if score > best_score {
-                    best_score = score;
-                    best = candidate;
-                }
-            }
-        }
-
-        best
-    }
-
-    /// Score how well a point is an intersection of both corner loci.
-    fn intersection_score(h1: &TropicalPolynomial, h2: &TropicalPolynomial, point: &[f64]) -> f64 {
-        let a1 = h1.active_monomials(point).len() as f64;
-        let a2 = h2.active_monomials(point).len() as f64;
-        // Higher is better: more active monomials = deeper into corner locus
-        a1 * a2
     }
 }
 
@@ -147,7 +59,7 @@ mod tests {
     }
 
     #[test]
-    fn test_stable_intersect_two_lines() {
+    fn test_common_points_two_lines() {
         // h1 = max(x, y, 0) — corner locus: three rays from origin
         // h2 = max(x, y+1, 0) — shifted corner locus
         let h1 = TropicalPolynomial::new(vec![
@@ -162,32 +74,11 @@ mod tests {
         ]);
 
         let grid = make_grid_2d(5.0, 0.1);
-        let intersection = TropicalIntersection::stable_intersect(&h1, &h2, &grid);
+        let intersection = TropicalIntersection::common_points(&h1, &h2, &grid);
         // There should be at least some intersection points
         // (the two fan curves overlap significantly)
         // The exact count depends on the grid resolution
         println!("Intersection points: {}", intersection.len());
-    }
-
-    #[test]
-    fn test_bezout_two_lines() {
-        let h1 = TropicalPolynomial::new(vec![
-            TropicalMonomial::new(0.0, vec![1, 0]),
-            TropicalMonomial::new(0.0, vec![0, 1]),
-            TropicalMonomial::constant(0.0),
-        ]);
-        let h2 = TropicalPolynomial::new(vec![
-            TropicalMonomial::new(0.0, vec![1, 0]),
-            TropicalMonomial::new(1.0, vec![0, 1]),
-            TropicalMonomial::constant(0.0),
-        ]);
-
-        // The two lines share the ray {x = 0, y <= -1}: the grid samples it
-        // many times, so the grid heuristic exceeds the Bezout number 1 ...
-        let grid: Vec<Vec<f64>> = (0..=10).map(|k| vec![0.0, -1.0 - k as f64]).collect();
-        assert!(!TropicalIntersection::verify_bezout(&h1, &h2, &grid));
-        // ... while the stable intersection count is exactly 1.
-        assert_eq!(TropicalIntersection::bernstein_count(&h1, &h2), Some(1.0));
     }
 
     #[test]
@@ -250,7 +141,7 @@ mod tests {
         // They intersect at (0,0)
 
         let grid = make_grid_2d(3.0, 0.5);
-        let intersection = TropicalIntersection::stable_intersect(&h1, &h2, &grid);
+        let intersection = TropicalIntersection::common_points(&h1, &h2, &grid);
         // Should include points near (0, 0)
         // On the grid with step 0.5, (0,0) is exactly a grid point
         let _has_origin = intersection
@@ -287,24 +178,7 @@ mod tests {
         assert!(f1.corner_locus(&[0.0]));
 
         let grid: Vec<Vec<f64>> = (-10..=10).map(|x| vec![x as f64 * 0.1]).collect();
-        let intersection = TropicalIntersection::stable_intersect(&f1, &f2, &grid);
+        let intersection = TropicalIntersection::common_points(&f1, &f2, &grid);
         assert!(!intersection.is_empty(), "should intersect at x≈0");
-    }
-
-    #[test]
-    fn test_refine_intersection() {
-        let h1 = TropicalPolynomial::new(vec![
-            TropicalMonomial::new(0.0, vec![1, 0]),
-            TropicalMonomial::constant(0.0),
-        ]);
-        let h2 = TropicalPolynomial::new(vec![
-            TropicalMonomial::new(0.0, vec![0, 1]),
-            TropicalMonomial::constant(0.0),
-        ]);
-
-        let grid = make_grid_2d(2.0, 0.5);
-        let refined = TropicalIntersection::refine_intersection(&h1, &h2, &grid, 5);
-        // Should contain points near (0, 0)
-        println!("Refined: {} points", refined.len());
     }
 }

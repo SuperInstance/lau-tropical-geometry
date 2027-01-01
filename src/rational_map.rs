@@ -34,11 +34,7 @@ impl TropicalRationalMap {
         self.numerator.evaluate(point) - self.denominator.evaluate(point)
     }
 
-    /// `true` iff both numerator and denominator have total degree ≤ 1.
-    ///
-    /// This is a degree test on the representation, not a test that the
-    /// function is affine: `max(x, 0) − 0` passes and is piecewise linear
-    /// with a kink at `x = 0`.
+    /// Tropically linear: both parts have degree at most 1.
     pub fn is_linear(&self) -> bool {
         self.numerator.degree() <= 1 && self.denominator.degree() <= 1
     }
@@ -66,6 +62,10 @@ impl TropicalRationalMap {
     ///
     /// Returns `None` if `self` has more than 1 variable, if either part of
     /// `self` is empty, or if an exponent overflows `u32`.
+    ///
+    /// (Earlier releases had a `compose` that returned `self.clone()`,
+    /// silently ignoring `inner`; it is gone. This is the same composition,
+    /// refusing the cases it cannot do instead of panicking.)
     pub fn try_compose(&self, inner: &TropicalRationalMap) -> Option<TropicalRationalMap> {
         if self.numerator.num_variables() > 1 || self.denominator.num_variables() > 1 {
             return None;
@@ -97,25 +97,6 @@ impl TropicalRationalMap {
         let num = expand(&self.numerator, a_max)?.try_mul(&q.try_pow(b_max)?)?;
         let den = expand(&self.denominator, b_max)?.try_mul(&q.try_pow(a_max)?)?;
         Some(TropicalRationalMap::new(num, den))
-    }
-
-    /// Composition `self ∘ inner` (see [`try_compose`](Self::try_compose)).
-    ///
-    /// Earlier releases returned `self.clone()` here, silently ignoring
-    /// `inner`; that is fixed.
-    ///
-    /// # Panics
-    ///
-    /// Panics when [`try_compose`](Self::try_compose) returns `None`: `self`
-    /// has more than 1 variable, has an empty numerator or denominator, or
-    /// an exponent overflows `u32`.
-    pub fn compose(&self, inner: &TropicalRationalMap) -> TropicalRationalMap {
-        match self.try_compose(inner) {
-            Some(m) => m,
-            None => panic!(
-                "TropicalRationalMap::compose: outer map must be univariate with non-empty parts"
-            ),
-        }
     }
 }
 
@@ -192,19 +173,6 @@ mod tests {
         assert_eq!(map.evaluate(&[3.0]), -3.0);
         // At x=-1: num=max(-1,0)=0, denom=max(-2,0)=0, result=0
         assert_eq!(map.evaluate(&[-1.0]), 0.0);
-    }
-
-    #[test]
-    fn test_compose() {
-        let map1 = TropicalRationalMap::new(
-            TropicalPolynomial::new(vec![TropicalMonomial::new(0.0, vec![1])]),
-            TropicalPolynomial::new(vec![TropicalMonomial::constant(0.0)]),
-        );
-        let map2 = TropicalRationalMap::new(
-            TropicalPolynomial::new(vec![TropicalMonomial::new(1.0, vec![1])]),
-            TropicalPolynomial::new(vec![TropicalMonomial::constant(0.0)]),
-        );
-        let _composed = map1.compose(&map2);
     }
 
     #[test]

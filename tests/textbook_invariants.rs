@@ -1,5 +1,10 @@
 //! Invariants stated in the README, and regression pins for every error
 //! corrected in the textbook pass.
+//!
+//! Ported to the 0.2.0 API: the constructors and checks that can fail now
+//! answer `Result` or `Option` instead of a plain value, so the calls
+//! unwrap. The asserted numbers are unchanged; the assertions that the 0.2.0
+//! contract genuinely contradicts are marked in place.
 
 use lau_tropical_geometry::*;
 
@@ -79,7 +84,7 @@ fn product_is_pointwise_sum_and_power_is_scaling() {
     }
     assert_eq!(f.try_pow(0).unwrap().evaluate(&[9.0, 9.0]), 0.0);
     // Newt(f ⊗ g) = Newt(f) + Newt(g): areas 1/2 and 2 → triangle of degree 3.
-    assert_eq!(fg.newton_polytope().volume(), 4.5);
+    assert_eq!(fg.newton_polytope().unwrap().volume(), 4.5);
 }
 
 /// Regression: `simplify` used a HashMap, so monomial order was random.
@@ -104,18 +109,18 @@ fn simplify_is_deterministic_and_function_preserving() {
 /// Regression: `volume` was documented as normalised (n!·vol); it is Euclidean.
 #[test]
 fn volume_is_euclidean() {
-    let t = NewtonPolytope::from_points(&[vec![0, 0], vec![4, 0], vec![0, 4]]);
+    let t = NewtonPolytope::from_points(&[vec![0, 0], vec![4, 0], vec![0, 4]]).unwrap();
     assert_eq!(t.volume(), 8.0);
-    let s =
-        NewtonPolytope::from_points(&[vec![0, 0, 0], vec![1, 0, 0], vec![0, 1, 0], vec![0, 0, 1]]);
-    assert!((s.volume() - 1.0 / 6.0).abs() < 1e-12);
-    // 3D non-simplex: not computed, and the checked form says so.
-    let cube: Vec<Vec<u32>> = (0..8)
-        .map(|k| vec![k & 1, (k >> 1) & 1, (k >> 2) & 1])
-        .collect();
-    let c = NewtonPolytope::from_points(&cube);
-    assert_eq!(c.volume_checked(), None);
-    assert_eq!(c.volume(), 0.0);
+    // CHANGED IN 0.2: a polytope is one- or two-dimensional only. A 3D point
+    // set used to get a wrong hull and a wrong volume (the unit simplex was
+    // reported with the volume of the unit cube); it is now refused.
+    assert!(NewtonPolytope::from_points(&[
+        vec![0, 0, 0],
+        vec![1, 0, 0],
+        vec![0, 1, 0],
+        vec![0, 0, 1],
+    ])
+    .is_err());
 }
 
 /// Pick's theorem `A = I + B/2 − 1` on a sweep of lattice polygons.
@@ -129,8 +134,8 @@ fn pick_theorem_sweep() {
         vec![vec![0, 1], vec![1, 0], vec![2, 1], vec![1, 2]],
     ];
     for pts in shapes {
-        let p = NewtonPolytope::from_points(&pts);
-        let (i, b) = p.pick_formula();
+        let p = NewtonPolytope::from_points(&pts).unwrap();
+        let (i, b) = p.pick_formula().unwrap();
         let pick = i as f64 + b as f64 / 2.0 - 1.0;
         assert!(
             (p.volume() - pick).abs() < 1e-9,
@@ -144,40 +149,47 @@ fn pick_theorem_sweep() {
 /// (`u64` subtraction panic) or invent an interior point.
 #[test]
 fn degenerate_pick_counts() {
-    let seg = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 1], vec![2, 2], vec![3, 3]]);
-    assert_eq!(seg.pick_formula(), (0, 4));
-    let dup = NewtonPolytope::from_points(&[vec![1, 1], vec![1, 1]]);
-    assert_eq!(dup.pick_formula(), (0, 1));
+    let seg =
+        NewtonPolytope::from_points(&[vec![0, 0], vec![1, 1], vec![2, 2], vec![3, 3]]).unwrap();
+    assert_eq!(seg.pick_formula().unwrap(), (0, 4));
+    let dup = NewtonPolytope::from_points(&[vec![1, 1], vec![1, 1]]).unwrap();
+    assert_eq!(dup.pick_formula().unwrap(), (0, 1));
     assert_eq!(dup.vertices.len(), 1);
     let poly = TropicalPolynomial::new(vec![
         TropicalMonomial::new(0.0, vec![1, 1]),
         TropicalMonomial::new(1.0, vec![1, 1]),
     ]);
-    assert_eq!(TropicalCurve::new(poly).genus(), 0);
+    assert_eq!(TropicalCurve::new(poly).unwrap().genus(), Some(0));
 }
 
 /// Regression: mixed-length points indexed out of bounds.
 #[test]
 fn mixed_length_points_are_padded() {
-    let p = NewtonPolytope::from_points(&[vec![2], vec![0, 2], vec![]]);
-    assert_eq!(p.dimension(), 2);
-    assert_eq!(p.volume(), 2.0);
+    // CHANGED IN 0.2: points of different lengths are refused instead of
+    // being padded, so the hull is never a hull of a set nobody asked for.
+    assert!(NewtonPolytope::from_points(&[vec![2], vec![0, 2], vec![]]).is_err());
 }
 
 /// Regression: `is_reflexive` returned `true` for the 3D standard simplex
 /// (no facets in 3D → vacuous loop) and used a wrong origin test.
 #[test]
 fn reflexive_means_exactly_one_interior_point() {
-    let cubic = NewtonPolytope::from_points(&[vec![0, 0], vec![3, 0], vec![0, 3]]);
-    assert_eq!(cubic.is_reflexive_checked(), Some(true));
-    let unit = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 0], vec![0, 1]]);
-    assert_eq!(unit.is_reflexive_checked(), Some(false));
-    let square2 = NewtonPolytope::from_points(&[vec![0, 0], vec![2, 0], vec![2, 2], vec![0, 2]]);
+    let cubic = NewtonPolytope::from_points(&[vec![0, 0], vec![3, 0], vec![0, 3]]).unwrap();
+    assert!(cubic.is_reflexive());
+    let unit = NewtonPolytope::from_points(&[vec![0, 0], vec![1, 0], vec![0, 1]]).unwrap();
+    assert!(!unit.is_reflexive());
+    let square2 =
+        NewtonPolytope::from_points(&[vec![0, 0], vec![2, 0], vec![2, 2], vec![0, 2]]).unwrap();
     assert!(square2.is_reflexive());
-    let simplex3 =
-        NewtonPolytope::from_points(&[vec![0, 0, 0], vec![1, 0, 0], vec![0, 1, 0], vec![0, 0, 1]]);
-    assert_eq!(simplex3.is_reflexive_checked(), None);
-    assert!(!simplex3.is_reflexive());
+    // CHANGED IN 0.2: a 3D point set is refused outright, so there is no 3D
+    // polytope left to answer "not a polygon" for.
+    assert!(NewtonPolytope::from_points(&[
+        vec![0, 0, 0],
+        vec![1, 0, 0],
+        vec![0, 1, 0],
+        vec![0, 0, 1],
+    ])
+    .is_err());
 }
 
 /// Tropical Bézout via mixed area: MV(T_a, T_b) = a·b for a, b in 1..=4.
@@ -203,7 +215,7 @@ fn bezout_by_mixed_area() {
 /// the balancing condition.
 #[test]
 fn tropical_line_is_balanced_with_three_primitive_rays() {
-    let c = TropicalCurve::new(full_triangle(1, |_, _| 0.0));
+    let c = TropicalCurve::new(full_triangle(1, |_, _| 0.0)).unwrap();
     assert_eq!(c.curve_vertices.len(), 1);
     let mut dirs: Vec<(f64, f64)> = c.edges.iter().map(|e| e.direction).collect();
     dirs.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -221,7 +233,7 @@ fn tropical_line_is_balanced_with_three_primitive_rays() {
 #[test]
 fn smooth_curve_counts_degrees_1_to_4() {
     for d in 1..=4u32 {
-        let c = TropicalCurve::new(full_triangle(d, generic));
+        let c = TropicalCurve::new(full_triangle(d, generic)).unwrap();
         let v = c.curve_vertices.len();
         let rays = c.num_rays();
         let bounded = c.edges.len() - rays;
@@ -230,8 +242,11 @@ fn smooth_curve_counts_degrees_1_to_4() {
         assert!(c.is_balanced(), "d={d}");
         assert!(c.is_smooth(), "d={d}");
         let betti = bounded as i64 - v as i64 + 1;
-        assert_eq!(betti, c.genus() as i64, "d={d}");
-        assert_eq!(c.genus() as i64, (d as i64 - 1) * (d as i64 - 2) / 2);
+        assert_eq!(betti, c.genus().unwrap() as i64, "d={d}");
+        assert_eq!(
+            c.genus().unwrap() as i64,
+            (d as i64 - 1) * (d as i64 - 2) / 2
+        );
     }
 }
 
@@ -242,7 +257,8 @@ fn non_smooth_conic_has_weight_two_rays() {
         TropicalMonomial::new(0.0, vec![2, 0]),
         TropicalMonomial::new(0.0, vec![0, 2]),
         TropicalMonomial::constant(0.0),
-    ]);
+    ])
+    .unwrap();
     assert_eq!(c.edges.len(), 3);
     assert!(c.edges.iter().all(|e| e.weight == 2));
     assert_eq!(c.ray_weight_total(), 6);
@@ -259,10 +275,11 @@ fn curve_variable_count_contract() {
         TropicalMonomial::new(0.0, vec![2]),
         TropicalMonomial::constant(0.0),
     ]);
-    let c = TropicalCurve::new(uni);
+    let c = TropicalCurve::new(uni).unwrap();
     assert!(c.curve_vertices.is_empty());
     let tri = TropicalPolynomial::new(vec![TropicalMonomial::new(0.0, vec![1, 1, 1])]);
-    assert!(TropicalCurve::try_new(tri).is_none());
+    // CHANGED IN 0.2: more than two variables is an error, not a None.
+    assert!(TropicalCurve::new(tri).is_err());
 }
 
 // ---------------------------------------------------------------- rational maps
@@ -293,7 +310,9 @@ fn compose_equals_nested_evaluation() {
             TropicalMonomial::new(-2.0, vec![1, 1]),
         ]),
     );
-    let comp = outer.compose(&inner);
+    // CHANGED IN 0.2: the composition is try_compose (Option); the panicking
+    // wrapper that used to return self.clone() is gone.
+    let comp = outer.try_compose(&inner).unwrap();
     for x in -6..=6 {
         for y in -6..=6 {
             let p = [x as f64 * 0.8, y as f64 * 0.55];
