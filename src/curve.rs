@@ -20,17 +20,22 @@ pub struct TropicalEdge {
 /// A vertex of a tropical curve.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TropicalVertex {
+    /// The point of the vertex.
     pub point: (f64, f64),
     /// Number of edges at the vertex.
     pub valence: usize,
+    /// Indices into [`TropicalCurve::edges`] of the incident edges.
     pub incident_edges: Vec<usize>,
 }
 
 /// The corner locus of a max-plus polynomial in at most two variables.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TropicalCurve {
+    /// The polynomial whose corner locus this curve is.
     pub polynomial: TropicalPolynomial,
+    /// The edges of the 1-skeleton.
     pub edges: Vec<TropicalEdge>,
+    /// The vertices of the 1-skeleton.
     pub curve_vertices: Vec<TropicalVertex>,
 }
 
@@ -62,6 +67,7 @@ impl TropicalCurve {
         Ok(curve)
     }
 
+    /// Convenience: build from monomials (same contract as [`new`](Self::new)).
     pub fn from_monomials(monomials: Vec<TropicalMonomial>) -> Result<Self, String> {
         Self::new(TropicalPolynomial::new(monomials))
     }
@@ -199,6 +205,30 @@ impl TropicalCurve {
         !self.edges.is_empty() && self.curve_vertices.iter().all(|v| self.balancing(v))
     }
 
+    /// Number of unbounded edges (rays). For a curve whose Newton polygon is
+    /// the full degree-`d` triangle this is `3d` counted with weight; see
+    /// [`ray_weight_total`](Self::ray_weight_total).
+    ///
+    /// A ray has one end vertex and no second one; a whole line has neither,
+    /// so a line is not counted as a ray.
+    pub fn num_rays(&self) -> usize {
+        self.edges
+            .iter()
+            .filter(|e| e.vertices.1.is_none() && e.vertices.0.is_some())
+            .count()
+    }
+
+    /// Sum of the weights of the rays: the lattice perimeter of the Newton
+    /// polygon (`3d` for the degree-`d` triangle).
+    pub fn ray_weight_total(&self) -> u32 {
+        self.edges
+            .iter()
+            .filter(|e| e.vertices.1.is_none() && e.vertices.0.is_some())
+            .map(|e| e.weight)
+            .sum()
+    }
+
+    /// The Newton polygon of the underlying polynomial.
     pub fn newton_polygon(&self) -> Result<NewtonPolytope, String> {
         self.polynomial.newton_polytope()
     }
@@ -241,7 +271,7 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
         (a, b) = (b, a % b);
     }
-    a
+    a.max(1)
 }
 
 #[cfg(test)]

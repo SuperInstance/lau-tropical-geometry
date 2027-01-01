@@ -2,9 +2,14 @@ use crate::semiring::TropicalSemiring;
 use serde::{Deserialize, Serialize};
 
 /// A single tropical monomial: `coeff + Σ exponents[i] · point[i]`.
+///
+/// In tropical notation this is `coeff ⊗ x_1^{⊗e_1} ⊗ … ⊗ x_n^{⊗e_n}`, an
+/// affine-linear function of the point with non-negative integer slopes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TropicalMonomial {
+    /// The tropical coefficient (the affine constant term).
     pub coeff: f64,
+    /// Exponent vector `(e_1, …, e_n)`; entry `i` multiplies coordinate `i`.
     pub exponents: Vec<u32>,
 }
 

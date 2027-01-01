@@ -6,8 +6,13 @@ use serde::{Deserialize, Serialize};
 /// A tropical polynomial: the max of several tropical monomials.
 ///
 /// `f(x) = max_i (coeff_i + Σ_j exponents_{ij} · x_j)`
+///
+/// The empty polynomial is the tropical zero: it evaluates to `−∞`
+/// everywhere.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TropicalPolynomial {
+    /// The monomials, in insertion order. After [`TropicalPolynomial::new`]
+    /// every exponent vector has the same length.
     pub monomials: Vec<TropicalMonomial>,
 }
 
@@ -60,7 +65,8 @@ impl TropicalPolynomial {
             .fold(f64::NEG_INFINITY, TropicalSemiring::add)
     }
 
-    /// Indices of monomials achieving the maximum value at `point`.
+    /// Indices of monomials achieving the maximum value at `point`, within
+    /// an absolute tolerance of `1e-10`. Empty for the empty polynomial.
     pub fn active_monomials(&self, point: &[f64]) -> Vec<usize> {
         let vals: Vec<f64> = self.monomials.iter().map(|m| m.evaluate(point)).collect();
         let max_val = vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
@@ -71,7 +77,10 @@ impl TropicalPolynomial {
             .collect()
     }
 
-    /// A point is *smooth* if exactly 2 monomials are active.
+    /// `true` iff exactly 2 monomials are active at `point` (the point lies
+    /// in the relative interior of an edge of the corner locus, assuming
+    /// no duplicate exponent vectors — call [`simplify`](Self::simplify)
+    /// first).
     pub fn is_smooth_point(&self, point: &[f64]) -> bool {
         self.active_monomials(point).len() == 2
     }
@@ -87,7 +96,60 @@ impl TropicalPolynomial {
         NewtonPolytope::from_points(&points)
     }
 
-    /// Remove duplicate monomials (same exponent vector, keep the one with larger coeff).
+    /// Tropical product `self ⊗ other`: every pair of monomials multiplies
+    /// (coefficients add, exponent vectors add), so the result has
+    /// `self.len() · other.len()` monomials before [`simplify`](Self::simplify)
+    /// (which is applied). As functions, `(f ⊗ g)(x) = f(x) + g(x)`.
+    ///
+    /// Exponent vectors of different lengths are zero-padded. Returns `None`
+    /// if an exponent sum overflows `u32`.
+    pub fn try_mul(&self, other: &TropicalPolynomial) -> Option<TropicalPolynomial> {
+        let mut out = Vec::with_capacity(self.len() * other.len());
+        for a in &self.monomials {
+            for b in &other.monomials {
+                let n = a.exponents.len().max(b.exponents.len());
+                let mut e = Vec::with_capacity(n);
+                for k in 0..n {
+                    let x = a.exponents.get(k).copied().unwrap_or(0);
+                    let y = b.exponents.get(k).copied().unwrap_or(0);
+                    e.push(x.checked_add(y)?);
+                }
+                out.push(TropicalMonomial::new(a.coeff + b.coeff, e));
+            }
+        }
+        let mut p = TropicalPolynomial::new(out);
+        p.simplify();
+        Some(p)
+    }
+
+    /// Tropical power `self^{⊗k}` as a function: `k · f(x)`.
+    ///
+    /// Because `k · max_i m_i = max_i (k · m_i)` for `k ≥ 0` (the
+    /// "freshman's dream" of the max-plus semiring), this scales every
+    /// monomial by `k` instead of expanding a `k`-fold product. `k = 0`
+    /// gives the constant polynomial `0` (the tropical one), even for the
+    /// empty polynomial. Returns `None` if an exponent overflows `u32`.
+    pub fn try_pow(&self, k: u32) -> Option<TropicalPolynomial> {
+        if k == 0 {
+            return Some(TropicalPolynomial::new(vec![TropicalMonomial::constant(
+                0.0,
+            )]));
+        }
+        let mut out = Vec::with_capacity(self.len());
+        for m in &self.monomials {
+            let mut e = Vec::with_capacity(m.exponents.len());
+            for &x in &m.exponents {
+                e.push(x.checked_mul(k)?);
+            }
+            out.push(TropicalMonomial::new(m.coeff * k as f64, e));
+        }
+        Some(TropicalPolynomial::new(out))
+    }
+
+    /// Remove duplicate monomials (same exponent vector, keep the one with
+    /// larger coeff). The surviving monomials are sorted by exponent vector
+    /// (lexicographic), so the result is deterministic. The function the
+    /// polynomial computes is unchanged.
     pub fn simplify(&mut self) {
         use std::collections::BTreeMap;
         let mut best: BTreeMap<Vec<u32>, f64> = BTreeMap::new();

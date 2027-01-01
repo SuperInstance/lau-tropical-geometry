@@ -4,6 +4,26 @@ use crate::polynomial::TropicalPolynomial;
 pub struct TropicalIntersection;
 
 impl TropicalIntersection {
+    /// The number of points in the stable intersection of two plane tropical
+    /// curves, counted with multiplicity: the mixed area
+    /// `MV(Newt h1, Newt h2)` (see [`NewtonPolytope::mixed_area`](crate::NewtonPolytope::mixed_area)).
+    ///
+    /// Tropical Bernstein theorem (Maclagan–Sturmfels Thm. 4.6.8 in the
+    /// plane): this count is exact for any two curves, including
+    /// non-transversal ones, because stable intersection is defined by
+    /// perturbation. For full degree-`d₁`/`d₂` triangles it is `d₁·d₂`
+    /// (tropical Bézout). Depends only on the Newton polygons, not on the
+    /// coefficients. Returns `None` unless both polynomials have exactly 2
+    /// variables.
+    pub fn bernstein_count(h1: &TropicalPolynomial, h2: &TropicalPolynomial) -> Option<f64> {
+        if h1.num_variables() != 2 || h2.num_variables() != 2 {
+            return None;
+        }
+        let a = h1.newton_polytope().ok()?;
+        let b = h2.newton_polytope().ok()?;
+        a.mixed_area(&b)
+    }
+
     /// The given points that lie on both corner loci. This only filters the
     /// points; it does not find or count intersections.
     pub fn common_points(

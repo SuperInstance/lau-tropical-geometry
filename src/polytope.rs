@@ -7,12 +7,14 @@ pub struct Facet {
     /// Primitive integer outward normal: points inside satisfy
     /// `normal . x <= offset`.
     pub normal: Vec<f64>,
+    /// The offset: points inside satisfy `normal . x <= offset`.
     pub offset: f64,
     /// Indices into the input points.
     pub vertices: Vec<usize>,
 }
 
 impl Facet {
+    /// The dimension of the facet: the codimension of the polytope minus one.
     pub fn dimension(&self) -> usize {
         self.normal.len().saturating_sub(1)
     }
@@ -21,7 +23,9 @@ impl Facet {
 /// Convex hull of one- or two-dimensional exponent vectors, computed exactly.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewtonPolytope {
+    /// The hull vertices, in hull order.
     pub vertices: Vec<Vec<f64>>,
+    /// The facets (edges) of the hull.
     pub facets: Vec<Facet>,
     points: Vec<Vec<u32>>,
     dim: usize,
@@ -136,6 +140,7 @@ impl NewtonPolytope {
         })
     }
 
+    /// The ambient dimension (the length of the exponent vectors).
     pub fn dimension(&self) -> usize {
         self.dim
     }
@@ -227,6 +232,23 @@ impl NewtonPolytope {
             }
         }
         Self::from_points(&sums)
+    }
+
+    /// Mixed area `MV(P, Q) = Area(P + Q) − Area(P) − Area(Q)` of two 2D
+    /// polygons (normalisation: `MV(P, P) = 2·Area(P)`).
+    ///
+    /// By the Bernstein–Kushnirenko theorem, and its tropical counterpart,
+    /// two plane tropical curves with Newton polygons `P` and `Q` meet in
+    /// exactly `MV(P, Q)` points of their **stable** intersection, counted
+    /// with multiplicity. For full degree-`d₁` and degree-`d₂` triangles
+    /// this is `d₁·d₂` (tropical Bézout). Returns `None` unless both
+    /// polytopes have ambient dimension 2.
+    pub fn mixed_area(&self, other: &NewtonPolytope) -> Option<f64> {
+        if self.dim != 2 || other.dim != 2 {
+            return None;
+        }
+        let sum = self.minkowski_sum(other).ok()?;
+        Some(sum.volume() - self.volume() - other.volume())
     }
 
     /// Is this polygon reflexive after a lattice translation? A lattice polygon

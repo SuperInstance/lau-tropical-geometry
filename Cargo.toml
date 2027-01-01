@@ -2,12 +2,15 @@
 name = "lau-tropical-geometry"
 version = "0.2.0"
 edition = "2021"
+rust-version = "1.82"
 description = "Max-plus polynomials, plane tropical curves and Newton polygons"
 license = "MIT"
 repository = "https://github.com/SuperInstance/lau-tropical-geometry"
+documentation = "https://docs.rs/lau-tropical-geometry"
+readme = "README.md"
+keywords = ["tropical", "geometry", "max-plus", "newton-polytope", "mathematics"]
+categories = ["mathematics", "science"]
 exclude = ["AGENT.md", "CLAUDE.md", "memory/", "target/"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-
-[dev-dependencies]
